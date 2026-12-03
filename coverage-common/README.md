@@ -90,7 +90,9 @@ test fixtures.
   `--checks-subdirectory`, default `checks`) add a `checks` entry and a
   `tiers.checks` tier to each module's `catalog.json` record; when the summary
   names a filled checklist (`"checklist": "checklist.md"`) the record and the
-  module page link it.
+  module page link it. For such a summary the Checks tier grades the
+  undecided rows too (`review` + `unchecked`, reported as `open`): platinum
+  needs no NO and no open row.
 * `_summary.py` &mdash; shared gcovr `--json-summary` reader.
 
 ## Tests

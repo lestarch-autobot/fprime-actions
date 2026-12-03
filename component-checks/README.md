@@ -84,8 +84,10 @@ Checklist for every module discovered by
 
 to the baseline branch, and regenerates `index.html`/`catalog.json` so every
 module row carries a **Checks** badge computed from the checklist rows
-(YES = passed, NO = failed, REVIEW/UNCHECKED = skipped; platinum: no NO row;
-gold >= 90% YES of YES + NO; silver >= 80%; bronze below).
+(YES = passed, NO = failed, REVIEW/UNCHECKED = open; N/A rows are not
+graded). Platinum is a complete checklist: no NO row and no open row.
+Otherwise the share of YES rows among YES + NO + open rows decides: gold
+>= 90%, silver >= 80%, bronze below.
 
 A checklist committed beside a module (`docs/checklist.md`) is passed to the
 tool as `--previous`: the rows a reviewer decided are carried (or marked
@@ -114,7 +116,7 @@ permissions:
 | `checklist-args`         | `""`                           | Extra arguments for every `fprime-auto-checklist run`, e.g. `--analyzer clang-tidy --hardware-from-ci`. |
 | `ci-ignore`              | `""`                           | Newline-separated check-run names row 5.5 ignores (the job running this action). |
 | `github-token`           | `${{ github.token }}`          | Token used to read the commit's check runs.                    |
-| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge cut-offs are fixed: platinum all pass, gold >= 90%, silver >= 80%). |
+| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge cut-offs are fixed: platinum no NO or open row, gold >= 90% YES, silver >= 80%). |
 
 ## Outputs
 

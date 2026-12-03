@@ -54,7 +54,7 @@ import check_topology_build  # noqa: E402
 import check_ut_artifacts  # noqa: E402
 import check_ut_include_dependencies  # noqa: E402
 import run_checks  # noqa: E402
-from _tiers import checks_tier  # noqa: E402
+from _tiers import checks_label, checks_summary_tier, checks_tier  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -386,6 +386,19 @@ def test_checks_tier() -> None:
     check("tier: 80%+", checks_tier(8, 2) == "silver")
     check("tier: below", checks_tier(1, 9) == "bronze")
     check("tier: none", checks_tier(0, 0) == "bronze")
+    check("tier: open rows are not platinum", checks_tier(10, 0, 1) == "gold")
+    check("tier: open rows are graded", checks_tier(8, 0, 2) == "silver")
+    check("tier: mostly open", checks_tier(5, 0, 30) == "bronze")
+    check("tier: only open rows", checks_tier(0, 0, 5) == "bronze")
+    checklist = {"checklist": "checklist.md", "passed": 40, "failed": 0, "skipped": 6, "review": 4, "unchecked": 2,
+                 "not_applicable": 5}
+    check("tier: checklist summary grades review + unchecked", checks_summary_tier(checklist) == "silver")
+    check("tier: checklist label", checks_label(checklist) == "40/46 yes - 0 no, 6 open")
+    done = dict(checklist, skipped=0, review=0, unchecked=0)
+    check("tier: complete checklist", checks_summary_tier(done) == "platinum")
+    legacy = {"passed": 10, "failed": 0, "skipped": 3}
+    check("tier: older summary ignores skipped", checks_summary_tier(legacy) == "platinum")
+    check("tier: older label", checks_label(legacy) == "10/13 - 3 skipped")
 
 
 _SDD_INTRO = "The component manages widget processing with start and stop commands plus telemetry reporting for operators."

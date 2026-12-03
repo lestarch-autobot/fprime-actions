@@ -42,7 +42,16 @@ from urllib.parse import quote
 
 from _config import coverage_thresholds, load_config
 from _summary import Summary, Totals, load_summary
-from _tiers import SEVERITY_ORDER, TIERS, CoverageThresholds, checks_tier, codeql_tier, coverage_tier
+from _tiers import (
+    SEVERITY_ORDER,
+    TIERS,
+    CoverageThresholds,
+    checks_counts,
+    checks_label,
+    checks_summary_tier,
+    codeql_tier,
+    coverage_tier,
+)
 
 SCHEMA_VERSION = 6
 
@@ -294,10 +303,7 @@ class ModuleEntry:
         if agg is not None:
             tiers.append(codeql_tier(agg.get("worst")))
         if self.checks_summary is not None:
-            tiers.append(checks_tier(
-                int(self.checks_summary.get("passed", 0) or 0),
-                int(self.checks_summary.get("failed", 0) or 0),
-            ))
+            tiers.append(checks_summary_tier(self.checks_summary))
         tiers.append(self.sdd_tier)
         return TIERS[max(TIERS.index(t) for t in tiers)]
 
@@ -354,10 +360,7 @@ class Group:
             if m.checks_summary is None:
                 continue
             present = True
-            tier = checks_tier(
-                int(m.checks_summary.get("passed", 0) or 0),
-                int(m.checks_summary.get("failed", 0) or 0),
-            )
+            tier = checks_summary_tier(m.checks_summary)
             idx = TIERS.index(tier)
             if worst_idx is None or idx > worst_idx:
                 worst_idx = idx
@@ -433,11 +436,8 @@ def _checks_cell(entry: ModuleEntry) -> str:
     summary = entry.checks_summary
     if summary is None:
         return '<span class="no-cov">&mdash;</span>'
-    passed = int(summary.get("passed", 0) or 0)
-    failed = int(summary.get("failed", 0) or 0)
-    skipped = int(summary.get("skipped", 0) or 0)
-    tier = checks_tier(passed, failed)
-    label = f"{passed}/{passed + failed + skipped} - {skipped} skipped"
+    tier = checks_summary_tier(summary)
+    label = checks_label(summary)
     return f'{badge_html(tier)} <a href="{html.escape(entry.checks_report)}">{label}</a>'
 
 
@@ -566,14 +566,12 @@ def render_module_index_html(
         rows.append(f"<tr><td>{row_label}</td><td>{codeql_html}</td></tr>")
 
     if entry.checks_summary is not None:
-        passed = int(entry.checks_summary.get("passed", 0) or 0)
-        failed = int(entry.checks_summary.get("failed", 0) or 0)
-        skipped = int(entry.checks_summary.get("skipped", 0) or 0)
-        tier = checks_tier(passed, failed)
-        label = (
-            f"{passed} passed / {skipped} skipped / {failed} failed / "
-            f"{passed + failed + skipped} total"
-        )
+        passed, failed, open_rows, other = checks_counts(entry.checks_summary)
+        tier = checks_summary_tier(entry.checks_summary)
+        if "checklist" in entry.checks_summary:
+            label = f"{passed} yes / {failed} no / {open_rows} open / {other} n/a"
+        else:
+            label = f"{passed} passed / {other} skipped / {failed} failed / {passed + failed + other} total"
         checks_html = (
             f'{badge_html(tier)} <a href="{html.escape(checks_subdir)}/index.html">{label}</a>'
         )
@@ -731,13 +729,13 @@ def build_catalog(
             codeql_entry.setdefault("tier", codeql_tier(agg.get("worst")))
         checks_entry = None
         if m.checks_summary is not None:
-            passed = int(m.checks_summary.get("passed", 0) or 0)
-            failed = int(m.checks_summary.get("failed", 0) or 0)
+            passed, failed, open_rows, _ = checks_counts(m.checks_summary)
             checks_entry = {
                 "passed": passed,
                 "failed": failed,
                 "skipped": int(m.checks_summary.get("skipped", 0) or 0),
-                "tier": checks_tier(passed, failed),
+                "open": open_rows,
+                "tier": checks_summary_tier(m.checks_summary),
                 "report": m.checks_report,
                 "checklist": (
                     f"{m.checks_report.rsplit('/', 1)[0]}/{_checklist_markdown(m.checks_summary)}"
