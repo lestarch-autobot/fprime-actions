@@ -2,13 +2,11 @@
 
 Component checklist checks: a set of standalone CI-gate scripts covering the
 F´ component development checklist (requirements, design, implementation,
-unit testing, close-out), plus a composite action that publishes per-module
-results to the baseline branch (`coverage/<ref-name>`) and adds a **Checks**
+unit testing, close-out), plus a composite action that publishes each
+module's filled checklist to the baseline branch (`coverage/<ref-name>`) and adds a **Checks**
 badge column to the checklist landing page, next to the existing coverage
 and CodeQL (static analysis) badges.
 
-Post-merge/git-side steps of the checklist (test code committed to git, CI
-pipeline status) are intentionally **not** implemented here.
 
 ## The check scripts
 
@@ -74,23 +72,36 @@ needed); the requirements source is the SDD requirement table
 
 ## The publish action
 
-The composite action in this directory runs the *static* checks (R1-R8,
-D1-D5, I1, I3, U3) for every module discovered by
-`coverage-common/scripts/discover.py`, writes
-`<module>/checks/summary.json` + `<module>/checks/index.html` to the
-baseline branch, and regenerates `index.html`/`catalog.json` so every module
-row gains a **Checks** badge (platinum: all pass; gold >= 90% pass;
-silver >= 80%; bronze below).
+The composite action in this directory fills the F´ Component Development
+Checklist for every module discovered by
+`coverage-common/scripts/discover.py` with
+[`fprime-auto-checklist`](https://github.com/LeStarch/fprime-auto-checklist)
+(`scripts/publish_checklists.py`), writes
 
-Results from the build-level checks (D6, I2, I4, U1, U4, U5, C1), run as
-earlier workflow steps with `--json-output`, can be merged in via the
-`extra-results` input.
+- `<module>/checks/checklist.md` — the filled checklist,
+- `<module>/checks/index.html` — the same rows as a page,
+- `<module>/checks/summary.json` — the row counts,
+
+to the baseline branch, and regenerates `index.html`/`catalog.json` so every
+module row carries a **Checks** badge computed from the checklist rows
+(YES = passed, NO = failed, REVIEW/UNCHECKED = skipped; platinum: no NO row;
+gold >= 90% YES of YES + NO; silver >= 80%; bronze below).
+
+A checklist committed beside a module (`docs/checklist.md`) is passed to the
+tool as `--previous`: the rows a reviewer decided are carried (or marked
+STALE when their inputs changed) and every row a tool can decide is redone.
+
+The workflow must install `fprime-auto-checklist` and its analyzer and
+generate the build cache before this action runs; the action does not
+install anything.  The standalone check scripts and `run_checks.py` remain
+for use as individual CI gates.
 
 ## Required permissions
 
 ```yaml
 permissions:
   contents: write
+  checks: read     # the CI-status row (5.5) reads the commit's check runs
 ```
 
 ## Inputs
@@ -99,8 +110,10 @@ permissions:
 |--------------------------|--------------------------------|----------------------------------------------------------------|
 | `working-directory`      | `.`                            | Repository checkout root (modules discovered here).            |
 | `baseline-branch-prefix` | `coverage`                     | Prefix applied to `<ref-name>` to form the baseline branch.    |
-| `checks-subdirectory`    | `checks`                       | Subdirectory under each module holding check results.          |
-| `extra-results`          | `""`                           | Newline-separated JSON-Lines result files to merge.            |
+| `checks-subdirectory`    | `checks`                       | Subdirectory under each module holding the checklist.          |
+| `checklist-args`         | `""`                           | Extra arguments for every `fprime-auto-checklist run`, e.g. `--analyzer clang-tidy --hardware-from-ci`. |
+| `ci-ignore`              | `""`                           | Newline-separated check-run names row 5.5 ignores (the job running this action). |
+| `github-token`           | `${{ github.token }}`          | Token used to read the commit's check runs.                    |
 | `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge cut-offs are fixed: platinum all pass, gold >= 90%, silver >= 80%). |
 
 ## Outputs
@@ -118,6 +131,7 @@ on:
     branches: [devel, release/**]
 permissions:
   contents: write
+  checks: read
 jobs:
   component-checks:
     runs-on: ubuntu-latest
@@ -128,7 +142,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # ... install fprime-auto-checklist + its analyzer, generate the build cache ...
       - uses: nasa/fprime-actions/component-checks@devel
+        with:
+          checklist-args: "--analyzer clang-tidy"
+          ci-ignore: component-checks
 ```
 
 Run a single check locally:

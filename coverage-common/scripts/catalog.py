@@ -421,6 +421,14 @@ def _codeql_cell(entry: ModuleEntry) -> str:
     return f'{badge_html(tier)} <a href="{html.escape(href)}">{label}</a>'
 
 
+def _checklist_markdown(summary: dict) -> str:
+    """File name of the filled checklist beside a schema-2 summary.json ("" for the older check summaries)."""
+    name = summary.get("checklist")
+    if isinstance(name, str) and name and "/" not in name and "\\" not in name and not name.startswith("."):
+        return name
+    return ""
+
+
 def _checks_cell(entry: ModuleEntry) -> str:
     summary = entry.checks_summary
     if summary is None:
@@ -569,6 +577,11 @@ def render_module_index_html(
         checks_html = (
             f'{badge_html(tier)} <a href="{html.escape(checks_subdir)}/index.html">{label}</a>'
         )
+        checklist_md = _checklist_markdown(entry.checks_summary)
+        if checklist_md:
+            checks_html += (
+                f' &middot; <a href="{html.escape(checks_subdir)}/{html.escape(checklist_md)}">checklist.md</a>'
+            )
     else:
         checks_html = '<span class="no-cov">no data</span>'
     rows.append(f"<tr><td>Checklist</td><td>{checks_html}</td></tr>")
@@ -726,6 +739,11 @@ def build_catalog(
                 "skipped": int(m.checks_summary.get("skipped", 0) or 0),
                 "tier": checks_tier(passed, failed),
                 "report": m.checks_report,
+                "checklist": (
+                    f"{m.checks_report.rsplit('/', 1)[0]}/{_checklist_markdown(m.checks_summary)}"
+                    if _checklist_markdown(m.checks_summary)
+                    else None
+                ),
             }
         sdd_entry = None
         if m.sdd_summary is not None:

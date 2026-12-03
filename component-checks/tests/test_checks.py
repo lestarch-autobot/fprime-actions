@@ -464,6 +464,90 @@ def test_doxygen_mapping() -> None:
     check("doxygen: widget class found", classes == ["Svc::Widget"], str(classes))
 
 
+def test_publish_checklists() -> None:
+    import os
+    import stat
+
+    import catalog
+    import publish_checklists
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "repo"
+        (root / "Svc" / "Thing" / "docs").mkdir(parents=True)
+        (root / "Svc" / "Thing" / "docs" / "checklist.md").write_text("previous\n", encoding="utf-8")
+        (root / "Svc" / "Other").mkdir(parents=True)
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "fake-checklist"
+        # Stand-in for fprime-auto-checklist: writes the Markdown and JSON, exits 1 (open rows).
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "a = sys.argv[1:]\n"
+            "arg = lambda n: a[a.index(n) + 1]\n"
+            "open(arg('-o'), 'w').write('# checklist ' + arg('--module') + ' ' + ' '.join(a) + '\\n')\n"
+            "items = [\n"
+            "  {'id': '1.1', 'section': '1', 'text': 'req <b>', 'status': 'YES', 'notes': [], 'kind': 'review'},\n"
+            "  {'id': '3.1', 'section': '3', 'text': 'impl', 'status': 'NO', 'notes': ['I1: missing dep'], 'kind': 'tool'},\n"
+            "  {'id': '3.2', 'section': '3', 'text': 'isr', 'status': 'N/A', 'notes': ['none'], 'kind': 'tool'},\n"
+            "  {'id': '4.1', 'section': '4', 'text': 'ut', 'status': 'REVIEW', 'notes': ['CL-8'], 'kind': 'tool'},\n"
+            "  {'id': '5.5', 'section': '5', 'text': 'ci', 'status': 'UNCHECKED', 'notes': ['C3 not run'], 'kind': 'tool'},\n"
+            "]\n"
+            "json.dump({'tool': {'name': 'fprime-auto-checklist', 'version': '9.9'}, 'checklist_version': '1.2.0',\n"
+            "           'items': items}, open(arg('--json-output'), 'w'))\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        modules = Path(tmp) / "modules.jsonl"
+        modules.write_text('{"path": "Svc/Thing"}\n{"path": "Svc/Other"}\n', encoding="utf-8")
+        dest = Path(tmp) / "dest"
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        try:
+            with redirect_stdout(io.StringIO()):
+                code = publish_checklists.main([
+                    "--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules),
+                    "--tool", "fake-checklist", "--tool-args", "--analyzer clang-tidy --ci-ignore 'my job'",
+                    "--ref", "devel", "--commit", "abcdef0123456789",
+                ])
+                gate = publish_checklists.main([
+                    "--root", str(root), "--dest", str(Path(tmp) / "gate"), "--modules-jsonl", str(modules),
+                    "--tool", "fake-checklist", "--gate",
+                ])
+                missing = publish_checklists.main([
+                    "--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules),
+                    "--tool", "no-such-checklist-tool",
+                ])
+        finally:
+            os.environ["PATH"] = old_path
+        check("checklists: publish exits 0 despite open rows", code == 0)
+        check("checklists: gate fails on NO rows", gate == 1)
+        check("checklists: missing tool is an error", missing == 2)
+        out = dest / "Svc" / "Thing" / "checks"
+        md = (out / "checklist.md").read_text(encoding="utf-8")
+        check("checklists: markdown published", md.startswith("# checklist Svc/Thing"), md)
+        check("checklists: previous checklist carried", "--previous" in md and "docs/checklist.md" in md, md)
+        check("checklists: tool args passed, quoted names intact", "--analyzer clang-tidy --ci-ignore my job" in md, md)
+        other = (dest / "Svc" / "Other" / "checks" / "checklist.md").read_text(encoding="utf-8")
+        check("checklists: no --previous without a committed checklist", "--previous" not in other, other)
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        check(
+            "checklists: summary counts",
+            (summary["passed"], summary["failed"], summary["skipped"], summary["not_applicable"],
+             summary["review"], summary["unchecked"]) == (1, 1, 2, 1, 1, 1),
+            str(summary),
+        )
+        check("checklists: summary names the markdown", summary["checklist"] == "checklist.md")
+        page = (out / "index.html").read_text(encoding="utf-8")
+        check("checklists: page escapes text", "req &lt;b&gt;" in page and "<b>" not in page)
+        check("checklists: page links markdown", 'href="checklist.md"' in page)
+        loaded = catalog.load_checks_summary(out / "summary.json")
+        check("checklists: catalog reads the summary", loaded is not None and loaded["failed"] == 1)
+        check("checklists: catalog finds the markdown", catalog._checklist_markdown(loaded) == "checklist.md")
+        check("checklists: catalog rejects path-like names", catalog._checklist_markdown({"checklist": "../x.md"}) == "")
+
+
 def test_run_checks_and_catalog() -> None:
     import catalog
 
@@ -662,6 +746,7 @@ def main() -> int:
         test_sdd_grading,
         test_doxygen_mapping,
         test_run_checks_and_catalog,
+        test_publish_checklists,
     ]
     for test in tests:
         try:

@@ -1,14 +1,16 @@
-name: "F´ component checklist checks (publish)"
+name: "F´ component checklist (publish)"
 description: >
-  Run the static component checklist checks (requirements traceability,
-  design, implementation, and unit-test source checks) for every discovered
-  module, publish per-module results onto the per-base-branch baseline
+  Fill the F´ Component Development Checklist for every discovered module
+  with fprime-auto-checklist (which must already be installed, with its
+  analyzer and a generated build cache), publish each checklist
+  (checklist.md, index.html, summary.json) onto the per-base-branch baseline
   branch (coverage/<ref-name>), grade each module's Software Description
   Document (docs/sdd.md), and regenerate the checklist landing page so each
   module row gains "Checklist" and "Software Description Document" badges
-  next to its coverage and CodeQL badges.  Results from build-level checks (D6, I2, I4, U1, U4, U5, C1) run
-  in earlier steps can be merged in via extra-results.  Intended to run on
-  push events with permissions: { contents: write }.  Skipped on fork
+  next to its coverage and CodeQL badges.  A checklist committed beside a
+  module (docs/checklist.md) supplies the reviewer-decided rows; the rows a
+  tool can decide are redone on every run.  Intended to run on push events
+  with permissions: { contents: write, checks: read }.  Skipped on fork
   pushes.
 inputs:
   working-directory:
@@ -27,13 +29,23 @@ inputs:
     description: "Subdirectory under each module in the baseline branch holding SDD grade artifacts"
     required: false
     default: "sdd"
-  extra-results:
+  checklist-args:
     description: >
-      Newline-separated list of JSON-Lines result files from build-level
-      check scripts (each written via --json-output) to merge into the
-      published summaries.
+      Extra arguments passed to every `fprime-auto-checklist run`
+      (shell-quoted), e.g. "--analyzer clang-tidy --hardware-from-ci".
     required: false
     default: ""
+  ci-ignore:
+    description: >
+      Newline-separated check-run names the CI-status row (5.5) ignores;
+      list the job that runs this action, which is still running when the
+      checklist is filled.
+    required: false
+    default: ""
+  github-token:
+    description: "Token used to read the commit's check runs (needs checks: read)"
+    required: false
+    default: ${{ github.token }}
   config-file:
     description: >
       Path (relative to working-directory) of the checklist config file
@@ -78,7 +90,10 @@ runs:
         REF_TYPE: ${{ steps.ref.outputs.ref-type }}
         CHECKS_SUBDIR: ${{ inputs.checks-subdirectory }}
         SDD_SUBDIR: ${{ inputs.sdd-subdirectory }}
-        EXTRA_RESULTS: ${{ inputs.extra-results }}
+        CHECKLIST_ARGS: ${{ inputs.checklist-args }}
+        CI_IGNORE: ${{ inputs.ci-ignore }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        REPOSITORY: ${{ github.repository }}
         COMMIT_SHA: ${{ github.sha }}
         CONFIG_FILE: ${{ inputs.config-file }}
       run: |
@@ -90,11 +105,13 @@ runs:
         python3 "${COMMON_PATH}/scripts/discover.py" --root . > "$MODULES_JSONL"
         export MODULES_JSONL
 
-        # Pass the extra-results list through a file so paths with spaces
-        # or shell metacharacters survive intact.
-        EXTRA_LIST="${RUNNER_TEMP:-/tmp}/checks-extra-results.txt"
-        printf '%s\n' "$EXTRA_RESULTS" | sed '/^[[:space:]]*$/d' > "$EXTRA_LIST"
-        export EXTRA_LIST
+        # One --ci-ignore per listed check-run name, shell-quoted so names
+        # with spaces survive the split done by publish_checklists.py.
+        TOOL_ARGS="--repo $(printf '%q' "$REPOSITORY") --sha $(printf '%q' "$COMMIT_SHA") ${CHECKLIST_ARGS}"
+        while IFS= read -r name; do
+          [ -n "$name" ] && TOOL_ARGS="${TOOL_ARGS} --ci-ignore $(printf '%q' "$name")"
+        done <<< "$CI_IGNORE"
+        export TOOL_ARGS
 
         # Resolve the config path against the source checkout so it is still
         # found when the command runs against the baseline worktree.
@@ -107,15 +124,12 @@ runs:
 
         bash "${COMMON_PATH}/scripts/publish_baseline.sh" \
           "$BASELINE_BRANCH" "$COMMIT_SHA" "checks" \
-          bash -c 'EXTRA_ARGS=(); while IFS= read -r f; do
-            EXTRA_ARGS+=(--extra-results "$f")
-          done < "$EXTRA_LIST"
-          python3 "${CHECKS_PATH}/scripts/run_checks.py" \
+          bash -c 'python3 "${CHECKS_PATH}/scripts/publish_checklists.py" \
             --root "$REPO_ROOT" \
             --dest "$BASELINE_DIR" \
             --modules-jsonl "$MODULES_JSONL" \
             --checks-subdirectory "$CHECKS_SUBDIR" \
-            "${EXTRA_ARGS[@]}" \
+            --tool-args "$TOOL_ARGS" \
             --ref "$REF_NAME" \
             --commit "$COMMIT_SHA" \
           && python3 "${CHECKS_PATH}/scripts/check_sdd.py" \

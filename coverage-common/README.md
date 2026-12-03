@@ -88,7 +88,9 @@ test fixtures.
   `index.html`. Renders UT/INT coverage, CodeQL, and Checks columns; per-module
   `checks/summary.json` files (published by `component-checks`, discovered via
   `--checks-subdirectory`, default `checks`) add a `checks` entry and a
-  `tiers.checks` tier to each module's `catalog.json` record.
+  `tiers.checks` tier to each module's `catalog.json` record; when the summary
+  names a filled checklist (`"checklist": "checklist.md"`) the record and the
+  module page link it.
 * `_summary.py` &mdash; shared gcovr `--json-summary` reader.
 
 ## Tests
