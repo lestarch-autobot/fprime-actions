@@ -31,6 +31,7 @@ import json
 import os
 import statistics
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,6 +41,7 @@ from typing import Dict, List, Optional
 
 
 API_VERSION = "2022-11-28"
+RETRIES = 5
 
 
 # ---------------------------------------------------------------------------
@@ -67,8 +69,15 @@ class GitHubAPI:
                 "X-GitHub-Api-Version": API_VERSION,
             },
         )
-        with urllib.request.urlopen(request) as response:
-            return json.load(response)
+        # The Actions API intermittently returns 5xx; retry with backoff
+        for attempt in range(RETRIES + 1):
+            try:
+                with urllib.request.urlopen(request) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                if error.code < 500 or attempt == RETRIES:
+                    raise
+                time.sleep(2 ** attempt)
 
     def paginate(self, path: str, key: str, params: Optional[dict] = None,
                  max_items: int = 1000) -> List[dict]:
@@ -273,11 +282,14 @@ def main(argv: Optional[List[str]] = None) -> int:
          "exclude_pull_requests": "true"},
         max_items=args.baseline_runs,
     )
-    jobs_by_run = [
-        api.paginate(f"/actions/runs/{run['id']}/jobs", "jobs")
-        for run in baseline_runs
-        if run["id"] != args.run_id
-    ]
+    jobs_by_run = []
+    for run in baseline_runs:
+        if run["id"] == args.run_id:
+            continue
+        try:
+            jobs_by_run.append(api.paginate(f"/actions/runs/{run['id']}/jobs", "jobs"))
+        except urllib.error.HTTPError as error:
+            print(f"::warning::Skipping baseline run {run['id']}: {error}")
     baselines = compute_baselines(
         collect_baseline_durations(jobs_by_run), args.min_samples)
 

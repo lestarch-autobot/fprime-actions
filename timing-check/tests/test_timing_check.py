@@ -114,6 +114,30 @@ def test_render_report_empty():
     assert "nothing to compare" in report
 
 
+def test_get_retries_server_errors():
+    import io
+    import urllib.error
+    from unittest import mock
+
+    def http_error(code):
+        return urllib.error.HTTPError("url", code, "err", {}, None)
+
+    api = timing_check.GitHubAPI("https://api", "o/r", "t")
+    ok = mock.MagicMock()
+    ok.__enter__.return_value = io.StringIO('{"ok": true}')
+    with mock.patch("time.sleep"), mock.patch(
+            "urllib.request.urlopen", side_effect=[http_error(502), ok]) as urlopen:
+        assert api.get("/x") == {"ok": True}
+        assert urlopen.call_count == 2
+    with mock.patch("time.sleep"), mock.patch(
+            "urllib.request.urlopen", side_effect=[http_error(404)]) as urlopen:
+        try:
+            api.get("/x")
+            assert False, "404 should not be retried"
+        except urllib.error.HTTPError:
+            assert urlopen.call_count == 1
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0
