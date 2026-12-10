@@ -13,6 +13,10 @@ inputs:
     required: false
     default: ""
     description: "Extra ccache key discriminator (e.g. a matrix value)"
+  ccache-name:
+    required: false
+    default: ""
+    description: "ccache cache name used in place of '<workflow>-<job>' (e.g. to restore the cache another workflow saves)"
   installer:
     required: false
     default: "uv"
@@ -48,6 +52,7 @@ runs:
     uses: nasa/fprime-actions/ccache@devel
     with:
       key-suffix: ${{ inputs.ccache-key-suffix }}
+      cache-name: ${{ inputs.ccache-name }}
   # No pip download cache: restoring it took as long as the downloads it saved, and its
   # per-pull-request copies crowded the compiler caches out of the repository's cache quota.
   - name: "Install F´ requirements (pip)"

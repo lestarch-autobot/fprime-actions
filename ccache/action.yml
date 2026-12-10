@@ -9,6 +9,10 @@ inputs:
     description: "Extra cache key discriminator (e.g. a matrix value) so parallel matrix legs keep separate caches"
     required: false
     default: ""
+  cache-name:
+    description: "Cache name used in the key in place of '<workflow>-<job>'; lets a workflow that never saves a cache (e.g. pull_request only) restore the one another workflow saves"
+    required: false
+    default: ""
 runs:
   using: "composite"
   steps:
@@ -16,11 +20,25 @@ runs:
     run: |
       if ! command -v ccache > /dev/null 2>&1
       then
+          # Containers commonly run as root without sudo
+          SUDO=""
+          if [ "$(id -u)" != "0" ]
+          then
+              SUDO="sudo"
+          fi
           if [ "${RUNNER_OS}" = "macOS" ]
           then
               brew install ccache
+          elif command -v apt-get > /dev/null 2>&1
+          then
+              ${SUDO} apt-get install -y ccache
+          elif command -v dnf > /dev/null 2>&1
+          then
+              # RHEL-family containers: ccache comes from EPEL, which the caller must enable
+              ${SUDO} dnf install -y ccache
           else
-              sudo apt-get install -y ccache
+              echo "::error::ccache is not installed and no supported package manager was found"
+              exit 1
           fi
       fi
     shell: bash
@@ -47,17 +65,17 @@ runs:
     uses: actions/cache/restore@v4
     with:
       path: ${{ runner.temp }}/ccache
-      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}${{ inputs.key-suffix }}-${{ github.run_id }}
+      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-${{ github.run_id }}
       restore-keys: |
-        ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}${{ inputs.key-suffix }}-
+        ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
   - name: "Cache compiler output"
     if: github.event_name != 'pull_request'
     uses: actions/cache@v4
     with:
       path: ${{ runner.temp }}/ccache
-      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}${{ inputs.key-suffix }}-${{ github.run_id }}
+      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-${{ github.run_id }}
       restore-keys: |
-        ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}${{ inputs.key-suffix }}-
+        ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
   - name: "Reset ccache statistics"
     run: ccache -z
     shell: bash
