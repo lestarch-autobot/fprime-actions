@@ -13,6 +13,10 @@ inputs:
     required: false
     default: ""
     description: "Extra ccache key discriminator (e.g. a matrix value)"
+  installer:
+    required: false
+    default: "uv"
+    description: "Python package installer: 'uv' (fast, installs into a virtual environment) or 'pip' (bare pip, as users install)"
 runs:
   using: "composite"
   steps:
@@ -29,30 +33,50 @@ runs:
       python-version: "* - 3.14"
   - run: git fetch --tags
     shell: bash
-  # Cache pip downloads/wheels so requirement installs avoid re-downloading.
-  # Rooted in RUNNER_TEMP so the workspace-relative archive restores on every runner layout.
-  - name: "Configure pip cache directory"
-    run: echo "PIP_CACHE_DIR=${RUNNER_TEMP}/pip-cache" >> "${GITHUB_ENV}"
+  - name: "Check installer"
+    if: inputs.installer != 'uv' && inputs.installer != 'pip'
     shell: bash
-  - name: "Cache pip downloads"
-    uses: actions/cache@v4
-    with:
-      path: ${{ runner.temp }}/pip-cache
-      key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/requirements.txt') }}
-      restore-keys: |
-        pip-${{ runner.os }}-${{ runner.arch }}-
+    env:
+      INSTALLER: ${{ inputs.installer }}
+    run: |
+      echo "::error::Unknown installer '${INSTALLER}': expected 'uv' or 'pip'"
+      exit 1
   - name: "Enable ccache"
     if: inputs.ccache == 'true'
     uses: nasa/fprime-actions/ccache@devel
     with:
       key-suffix: ${{ inputs.ccache-key-suffix }}
-  - run: pip3 install setuptools_scm wheel urllib3
-    shell: bash
-  - name: "Install F´ requirements"
+  # No pip download cache: restoring it took as long as the downloads it saved, and its
+  # per-pull-request copies crowded the compiler caches out of the repository's cache quota.
+  - name: "Install F´ requirements (pip)"
+    if: inputs.installer == 'pip'
     shell: bash
     env:
       FPRIME_LOCATION: ${{ inputs.location }}
-    run: pip3 install -U -r ${FPRIME_LOCATION}/requirements.txt
+    run: |
+      pip3 install setuptools_scm wheel urllib3
+      pip3 install -U -r "${FPRIME_LOCATION}/requirements.txt"
+  # uv cannot install into the runner's user site-packages as pip does, so it gets a virtual
+  # environment built on the runner's python3 and seeded with pip for later `pip install` steps.
+  - name: "Create virtual environment (uv)"
+    if: inputs.installer == 'uv'
+    shell: bash
+    env:
+      UV_PYTHON_DOWNLOADS: never
+    run: |
+      pip3 install uv
+      rm -rf "${RUNNER_TEMP}/fprime-venv"
+      uv venv --seed --python "$(command -v python3)" "${RUNNER_TEMP}/fprime-venv"
+      echo "${RUNNER_TEMP}/fprime-venv/bin" >> "${GITHUB_PATH}"
+      echo "VIRTUAL_ENV=${RUNNER_TEMP}/fprime-venv" >> "${GITHUB_ENV}"
+  - name: "Install F´ requirements (uv)"
+    if: inputs.installer == 'uv'
+    shell: bash
+    env:
+      FPRIME_LOCATION: ${{ inputs.location }}
+    run: |
+      uv pip install setuptools_scm wheel urllib3
+      uv pip install -U -r "${FPRIME_LOCATION}/requirements.txt"
   # Runner images pre-set JAVA_HOME to a system JDK. Clear it so Java-based
   # tools (fpp) resolve the pip-installed `java` (fprime-jre) from PATH.
   - name: "Clear JAVA_HOME"
