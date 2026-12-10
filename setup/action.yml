@@ -31,7 +31,9 @@ runs:
     uses: actions/setup-python@v5
     with:
       python-version: "* - 3.14"
-  - run: git fetch --tags
+  # Blobless: on a shallow checkout a plain tag fetch downloads every file of every tagged
+  # release; only the tags and commits are needed here.
+  - run: git fetch --tags --filter=blob:none
     shell: bash
   - name: "Check installer"
     if: inputs.installer != 'uv' && inputs.installer != 'pip'
