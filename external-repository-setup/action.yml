@@ -25,6 +25,11 @@ inputs:
     required: false
     default: "all"
     type: string
+  installer:
+    description: "Python package installer for the requirements files: 'uv' (fast) or 'pip' (bare pip, as users install)"
+    required: false
+    default: "uv"
+    type: string
 runs:
   using: "composite"
   steps:
@@ -62,19 +67,14 @@ runs:
         ref: ${{ github.ref }}
         fetch-tags: true
         persist-credentials: false
-    # Cache pip downloads/wheels so requirement installs avoid re-downloading.
-    # Rooted in RUNNER_TEMP: actions/cache archives workspace-relative paths, and
-    # only _work/_temp sits at the same place on every runner layout (~ does not).
-    - name: "Configure pip cache directory"
-      run: echo "PIP_CACHE_DIR=${RUNNER_TEMP}/pip-cache" >> "${GITHUB_ENV}"
+    - name: "Check installer"
+      if: inputs.installer != 'uv' && inputs.installer != 'pip'
+      env:
+        INSTALLER: ${{ inputs.installer }}
+      run: |
+        echo "::error::Unknown installer '${INSTALLER}': expected 'uv' or 'pip'"
+        exit 1
       shell: bash
-    - name: "Cache pip downloads"
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/pip-cache
-        key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/requirements.txt', '**/overrides.txt') }}
-        restore-keys: |
-          pip-${{ runner.os }}-${{ runner.arch }}-
     - name: "Enable ccache"
       if: ${{ inputs.stage == 'all' || inputs.stage == 'build' }}
       uses: nasa/fprime-actions/ccache@devel
@@ -86,17 +86,29 @@ runs:
         echo PATH=${GITHUB_WORKSPACE}/ci-venv/bin:$PATH >> $GITHUB_ENV
         echo VIRTUAL_ENV=${GITHUB_WORKSPACE}/ci-venv >> $GITHUB_ENV
       shell: bash
+    # No pip download cache: restoring it took as long as the downloads it saved, and its
+    # per-pull-request copies crowded the compiler caches out of the repository's cache quota.
     - name: "Install requirements.txt"
+      env:
+        INSTALLER: ${{ inputs.installer }}
+        FPRIME_LOCATION: ${{ inputs.fprime_location }}
       run: |
-        pip install -r ${{ inputs.fprime_location }}/requirements.txt
+        if [ "${INSTALLER}" = "uv" ]
+        then
+            pip install uv
+            python_install() { uv pip install "$@"; }
+        else
+            python_install() { pip install "$@"; }
+        fi
+        python_install -r "${FPRIME_LOCATION}/requirements.txt"
         if [ -f ./requirements.txt ]
         then
-            pip install -r ./requirements.txt
+            python_install -r ./requirements.txt
         fi
         # Project pins that must supersede the framework's; installed last so they win
         if [ -f ./overrides.txt ]
         then
-            pip install -r ./overrides.txt
+            python_install -r ./overrides.txt
         fi
       shell: bash
     # Runner images pre-set JAVA_HOME to a system JDK. Clear it so Java-based
