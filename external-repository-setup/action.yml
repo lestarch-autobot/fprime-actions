@@ -51,6 +51,34 @@ runs:
       env:
         OVERLAY_PATH: ${{ inputs.overlay_location != '' && inputs.overlay_location || inputs.fprime_location }}
       shell: bash
+    # A run cancelled while `git submodule update` is cloning leaves a submodule with
+    # an unresolvable HEAD. Later checkouts abort on it ("Unable to find current
+    # revision in submodule path") instead of re-cloning, until the directory is
+    # removed. Remove such submodules (git directory and work tree) so they clone anew.
+    - name: "Remove stale submodules"
+      run: |
+        [ -d "${GITHUB_WORKSPACE}/.git/modules" ] || exit 0
+        find "${GITHUB_WORKSPACE}/.git/modules" -type f -name HEAD -print0 |
+        while IFS= read -r -d '' HEAD_FILE
+        do
+            GIT_DIR_PATH="$(dirname "${HEAD_FILE}")"
+            [ -d "${GIT_DIR_PATH}/objects" ] || continue
+            [ -d "${GIT_DIR_PATH}" ] || continue # removed with a broken parent
+            if ! git --git-dir="${GIT_DIR_PATH}" rev-parse --verify --quiet "HEAD^{commit}" > /dev/null
+            then
+                WORK_TREE="$(git config --file "${GIT_DIR_PATH}/config" --get core.worktree || true)"
+                if [ -n "${WORK_TREE}" ]
+                then
+                    WORK_TREE="$(cd "${GIT_DIR_PATH}" && cd "${WORK_TREE}" 2> /dev/null && pwd || true)"
+                fi
+                case "${WORK_TREE}" in
+                    "${GITHUB_WORKSPACE}"/?*) echo "Removing stale submodule work tree ${WORK_TREE}"; rm -rf "${WORK_TREE}";;
+                esac
+                echo "Removing stale submodule git directory ${GIT_DIR_PATH}"
+                rm -rf "${GIT_DIR_PATH}"
+            fi
+        done
+      shell: bash
     - name: "Checkout target repository"
       uses: actions/checkout@v5
       with:
