@@ -76,6 +76,17 @@ runs:
       key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-${{ github.run_id }}
       restore-keys: |
         ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
+  # Every non-PR run saves a new copy under a run-unique key and nothing removes the
+  # previous ones: they pile up and push other caches out of the repository's quota.
+  # Keep only the copy just restored (the newest); this run saves its successor.
+  # Needs "actions: write" in the calling workflow; without it this step only warns.
+  - name: "Prune superseded caches"
+    if: github.event_name != 'pull_request'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CACHE_PREFIX: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
+    run: python3 "${{ github.action_path }}/prune.py"
+    shell: bash
   - name: "Reset ccache statistics"
     run: ccache -z
     shell: bash
