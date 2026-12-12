@@ -85,7 +85,9 @@ runs:
     env:
       GH_TOKEN: ${{ github.token }}
       CACHE_PREFIX: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
-    run: python3 "${{ github.action_path }}/prune.py"
+    # GITHUB_ACTION_PATH, unlike the github.action_path expression, is valid inside a job
+    # container. Pruning is housekeeping: it must never fail the job.
+    run: python3 "${GITHUB_ACTION_PATH}/prune.py" || echo "::warning::Could not run the ccache prune script"
     shell: bash
   - name: "Reset ccache statistics"
     run: ccache -z
