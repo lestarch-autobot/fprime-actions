@@ -124,6 +124,7 @@ runs:
         evidence: ${{ steps.collect.outputs.evidence }}
         commit: ${{ github.sha }}
         ci-status: "true"
+        evidence-complete: "true"
         artifact-name: "checklist-record"
         tool-version: ${{ inputs.tool-version }}
 

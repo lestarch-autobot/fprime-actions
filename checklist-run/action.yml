@@ -36,6 +36,13 @@ inputs:
       'false' while the commit's other jobs are still running.
     required: false
     default: "false"
+  evidence-complete:
+    description: >
+      If 'true', every deployment job of the commit has reported (the
+      run-for-record): a component no deployment instantiates is then NO on
+      row 5.2.  Otherwise it stays UNCHECKED.
+    required: false
+    default: "false"
   artifact-name:
     description: "Name of the uploaded artifact; empty to skip the upload"
     required: false
@@ -66,6 +73,7 @@ runs:
         EVIDENCE: ${{ inputs.evidence }}
         COMMIT: ${{ inputs.commit }}
         ONLY_WITH_CHECKLIST: ${{ inputs.only-with-checklist }}
+        EVIDENCE_COMPLETE: ${{ inputs.evidence-complete }}
         GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
       run: |
         set -euo pipefail
@@ -75,6 +83,7 @@ runs:
         ARGS=()
         [ -n "$SARIF" ] && ARGS+=(--sarif "$SARIF")
         [ "$ONLY_WITH_CHECKLIST" = "true" ] && ARGS+=(--only-with-checklist)
+        [ "$EVIDENCE_COMPLETE" = "true" ] && ARGS+=(--evidence-complete)
         python3 "${ACTION_PATH}/scripts/run_modules.py" --root . --dest "$OUT" \
           --modules-jsonl "${RUNNER_TEMP}/checklist-modules.jsonl" \
           --evidence "${EVIDENCE:-${RUNNER_TEMP}/checklist-no-evidence}" \

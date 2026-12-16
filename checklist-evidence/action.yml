@@ -16,11 +16,12 @@ inputs:
     required: true
   status:
     description: >
-      Outcome of the step being recorded, e.g. steps.<id>.outcome
-      ('success' passes, anything else fails).  Used by 'build', 'deployment'
-      and 'hardware'; the other kinds read their results.
+      Outcome of the step being recorded: steps.<id>.outcome ('success'
+      passes; 'failure', 'cancelled' and 'skipped' fail).  Required by
+      'build', 'deployment' and 'hardware', which write no record without it;
+      the other kinds read their results.
     required: false
-    default: "success"
+    default: ""
   project:
     description: "F´ framework checkout"
     required: false
@@ -38,7 +39,7 @@ inputs:
     required: false
     default: ""
   platform:
-    description: "'deployment' and 'hardware': platform built for or run on"
+    description: "'deployment' and 'hardware': platform built for or run on; a hardware run is credited only to the build of the same name and platform (required by 'hardware')"
     required: false
     default: ""
   root:

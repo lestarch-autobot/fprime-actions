@@ -34,6 +34,8 @@ def run_module(module: str, args: argparse.Namespace) -> dict:
     command += ["--evidence", str(args.evidence)]
     if args.commit:
         command += ["--sha", args.commit]
+    if args.evidence_complete:
+        command += ["--evidence-complete"]
     if args.repository:
         command += ["--repo", args.repository]
     if args.sarif is not None:
@@ -64,6 +66,7 @@ def main(argv=None) -> int:
     parser.add_argument("--evidence", type=Path, required=True, help="Directory of evidence records (may be empty)")
     parser.add_argument("--sarif", type=Path, default=None, help="Whole-project scan results")
     parser.add_argument("--commit", default="")
+    parser.add_argument("--evidence-complete", action="store_true", help="Every deployment job has reported")
     parser.add_argument("--repository", default="")
     parser.add_argument("--only-with-checklist", action="store_true", help="Skip modules with no docs/checklist.md")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
