@@ -45,6 +45,13 @@ inputs:
       permissions: { actions: read, checks: read } besides contents: write.
     required: false
     default: "false"
+  ci-ignore-workflows:
+    description: >
+      Names of workflows (shell wildcards, one per line) whose check runs do
+      not count toward checklist row 5.5 (CI passes), e.g. soak tests known
+      to fail.
+    required: false
+    default: ""
   evidence-deployments:
     description: >
       Names of the deployments the run-for-record must have a build record of
@@ -143,6 +150,7 @@ runs:
         evidence: ${{ steps.collect.outputs.evidence }}
         commit: ${{ github.sha }}
         ci-status: "true"
+        ci-ignore-workflows: ${{ inputs.ci-ignore-workflows }}
         evidence-complete: ${{ inputs.evidence-complete }}
         evidence-deployments: ${{ inputs.evidence-deployments }}
         artifact-name: "checklist-record"

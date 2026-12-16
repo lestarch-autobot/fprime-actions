@@ -36,6 +36,12 @@ inputs:
       'false' while the commit's other jobs are still running.
     required: false
     default: "false"
+  ci-ignore-workflows:
+    description: >
+      Names of workflows (shell wildcards, one per line) whose check runs do
+      not count toward row 5.5, e.g. soak tests known to fail.
+    required: false
+    default: ""
   evidence-deployments:
     description: >
       Names of the deployments the run-for-record must have a build record of
@@ -86,6 +92,7 @@ runs:
         EVIDENCE_COMPLETE: ${{ inputs.evidence-complete }}
         EVIDENCE_DEPLOYMENTS: ${{ inputs.evidence-deployments }}
         GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
+        FPRIME_CHECKLIST_CI_IGNORE_WORKFLOWS: ${{ inputs.ci-ignore-workflows }}
       run: |
         set -euo pipefail
         OUT="${RUNNER_TEMP}/checklist-results"

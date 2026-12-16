@@ -14,4 +14,9 @@ assert(decide([r('A','in_progress','schedule','1'),r('A','completed','schedule',
 assert.deepStrictEqual(
   triggerList('on:\n  workflow_run:\n    workflows:\n      - "Framework"\n      # note\n      - Ref  # last\n    types: [completed]\n'),
   ['Framework', 'Ref']);
+// An earlier night's run of the same commit does not stand in for tonight's.
+const old = r('B', 'completed', 'workflow_dispatch', '2026-01-01T21:00:00Z');
+const now = r('A', 'completed', 'workflow_dispatch', '2026-01-02T21:00:00Z');
+assert(decide([old, now], ['A', 'B'], { requireAll: true }).done);
+assert(!decide([old, now], ['A', 'B'], { requireAll: true, since: '2026-01-02T09:00:00Z' }).done);
 console.log('ok');
