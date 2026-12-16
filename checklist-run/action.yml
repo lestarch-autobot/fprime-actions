@@ -36,10 +36,11 @@ inputs:
       'false' while the commit's other jobs are still running.
     required: false
     default: "false"
-  ci-ignore-workflows:
+  ci-events:
     description: >
-      Names of workflows (shell wildcards, one per line) whose check runs do
-      not count toward row 5.5, e.g. soak tests known to fail.
+      Triggering events, comma separated, whose workflow runs decide
+      row 5.5, e.g. "push,workflow_dispatch" when CI is started by
+      pushes and one dispatcher.  Empty: every event but workflow_run.
     required: false
     default: ""
   evidence-deployments:
@@ -92,7 +93,7 @@ runs:
         EVIDENCE_COMPLETE: ${{ inputs.evidence-complete }}
         EVIDENCE_DEPLOYMENTS: ${{ inputs.evidence-deployments }}
         GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
-        FPRIME_CHECKLIST_CI_IGNORE_WORKFLOWS: ${{ inputs.ci-ignore-workflows }}
+        FPRIME_CHECKLIST_CI_EVENTS: ${{ inputs.ci-events }}
       run: |
         set -euo pipefail
         OUT="${RUNNER_TEMP}/checklist-results"
