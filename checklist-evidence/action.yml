@@ -1,0 +1,142 @@
+name: "F´ checklist evidence"
+description: >
+  Record what the calling job proved, for the F´ Component Development
+  Checklist: add this as the last step of a job that already builds, tests,
+  measures coverage, builds a deployment or runs one on hardware.  The record
+  is uploaded as an artifact named checklist-evidence-*; the checklist-summary
+  (pull requests) and component-checks (run-for-record) actions collect every
+  such artifact of the commit.  Takes a few seconds and never fails the job.
+inputs:
+  kind:
+    description: >
+      What the job did: 'build' (compiled with -Werror: checklist 3.2),
+      'unit-tests' (ran the unit tests: 4.1, and 4.4 when they ran under
+      AddressSanitizer with leak detection), 'coverage' (4.5), 'deployment'
+      (built a topology: 5.2) or 'hardware' (ran a deployment on hardware: 5.3).
+    required: true
+  status:
+    description: >
+      Outcome of the step being recorded, e.g. steps.<id>.outcome
+      ('success' passes, anything else fails).  Used by 'build', 'deployment'
+      and 'hardware'; the other kinds read their results.
+    required: false
+    default: "success"
+  project:
+    description: "F´ framework checkout"
+    required: false
+    default: "."
+  build-cache:
+    description: "'build' and 'unit-tests': the build cache directory the job built, relative to project"
+    required: false
+    default: ""
+  junit:
+    description: "'unit-tests': report written by ctest --output-junit (see run-unit-tests' junit-output)"
+    required: false
+    default: ""
+  name:
+    description: "'deployment' and 'hardware': deployment name; a hardware run is credited to the build of the same name"
+    required: false
+    default: ""
+  platform:
+    description: "'deployment' and 'hardware': platform built for or run on"
+    required: false
+    default: ""
+  root:
+    description: "'deployment': project that holds the topology, when it is not the framework checkout"
+    required: false
+    default: ""
+  topology:
+    description: "'deployment': qualified topology name, e.g. Ref.Ref"
+    required: false
+    default: ""
+  topology-files:
+    description: "'deployment': newline-separated files that define the topology, relative to root"
+    required: false
+    default: ""
+  commit:
+    description: "Commit the job ran, when it is not github.sha (e.g. a pull request's head)"
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  artifact-suffix:
+    description: "Makes the artifact name unique when a job runs in a matrix (e.g. the matrix value)"
+    required: false
+    default: ""
+  tool-version:
+    description: "Git ref of fprime-auto-checklist (not used by 'hardware')"
+    required: false
+    default: "main"
+runs:
+  using: "composite"
+  steps:
+    - name: "Install checklist tool"
+      if: always() && inputs.kind != 'hardware'
+      continue-on-error: true
+      uses: nasa/fprime-actions/checklist-setup@devel
+      with:
+        tool-version: ${{ inputs.tool-version }}
+    - name: "Write evidence"
+      id: write
+      if: always()
+      continue-on-error: true
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        KIND: ${{ inputs.kind }}
+        STATUS: ${{ inputs.status }}
+        PROJECT: ${{ inputs.project }}
+        BUILD_CACHE: ${{ inputs.build-cache }}
+        JUNIT: ${{ inputs.junit }}
+        NAME: ${{ inputs.name }}
+        PLATFORM: ${{ inputs.platform }}
+        ROOT: ${{ inputs.root }}
+        TOPOLOGY: ${{ inputs.topology }}
+        TOPOLOGY_FILES: ${{ inputs.topology-files }}
+        COMMIT: ${{ inputs.commit }}
+        SUFFIX: ${{ inputs.artifact-suffix }}
+      run: |
+        set -euo pipefail
+        OUT="${RUNNER_TEMP}/checklist-evidence-${KIND}"
+        rm -rf "$OUT"; mkdir -p "$OUT"
+        FILE="$OUT/${GITHUB_JOB}-${KIND}${NAME:+-$NAME}${SUFFIX:+-$SUFFIX}.jsonl"
+        FILE="${FILE// /_}"
+        TOOL=(python3 -m fprime_auto_checklist evidence)
+        case "$KIND" in
+          build)
+            "${TOOL[@]}" build --project "$PROJECT" --build-cache "$PROJECT/$BUILD_CACHE" \
+              --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
+          unit-tests)
+            "${TOOL[@]}" unit-tests --project "$PROJECT" --build-cache "$PROJECT/$BUILD_CACHE" \
+              --junit "$JUNIT" --sha "$COMMIT" -o "$FILE"
+            cp "$JUNIT" "$OUT/" ;;
+          coverage)
+            "${TOOL[@]}" coverage --project "$PROJECT" --sha "$COMMIT" -o "$FILE" ;;
+          deployment)
+            ARGS=()
+            while IFS= read -r f; do
+              [ -n "${f// /}" ] && ARGS+=(--topology-file "$f")
+            done <<< "$TOPOLOGY_FILES"
+            "${TOOL[@]}" deployment --project "$PROJECT" ${ROOT:+--root "$ROOT"} --name "$NAME" \
+              --platform "$PLATFORM" --topology "$TOPOLOGY" "${ARGS[@]}" \
+              --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
+          hardware)
+            python3 "$ACTION_PATH/scripts/hardware_record.py" --name "$NAME" --platform "$PLATFORM" \
+              --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
+          *)
+            echo "::error::checklist-evidence: unknown kind '${KIND}'"; exit 1 ;;
+        esac
+        NAME_PART="${GITHUB_JOB}-${KIND}${NAME:+-$NAME}${SUFFIX:+-$SUFFIX}"
+        echo "artifact=checklist-evidence-${NAME_PART// /_}" >> "$GITHUB_OUTPUT"
+        echo "path=$OUT" >> "$GITHUB_OUTPUT"
+    - name: "Warn when no evidence was written"
+      if: always() && steps.write.outcome != 'success'
+      shell: bash
+      run: echo "::warning::checklist-evidence wrote no record; the checklist rows this job decides stay UNCHECKED"
+    - name: "Upload evidence"
+      if: always() && steps.write.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.write.outputs.artifact }}
+        path: ${{ steps.write.outputs.path }}
+        retention-days: 14
+        overwrite: true

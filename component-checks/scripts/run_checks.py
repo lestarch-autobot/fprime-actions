@@ -13,6 +13,17 @@ Output layout (matching the coverage/codeql publishers)::
     <dest>/<module>/<checks-subdir>/summary.json
     <dest>/<module>/<checks-subdir>/index.html
 
+With ``--tool-results`` (a directory of ``<module>/checklist.json`` and
+``checklist.md`` written by fprime-auto-checklist, see the checklist-run
+action), a module's checks are the ones the tool recorded -- the same check
+ids, decided from the evidence of the CI jobs -- and its filled checklist is
+published beside them::
+
+    <dest>/<module>/<checklist-subdir>/checklist.md
+    <dest>/<module>/<checklist-subdir>/checklist.json
+
+Modules the tool produced nothing for fall back to the static checks here.
+
 Exit code: 0 always by default (publisher mode); ``--gate`` exits 1 when
 any check failed, for use as a CI gate.
 """
@@ -23,6 +34,7 @@ import argparse
 import datetime as dt
 import html
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -107,6 +119,23 @@ def run_static_checks(module_path: str, root: Path, results_file: Path) -> None:
             print(f"ERROR: {mod.__name__} crashed on {module_path}: {exc}", file=sys.stderr)
 
 
+def tool_checks(tool_results: Path | None, module_path: str) -> tuple[list[dict], dict] | None:
+    """(checks, row counts) the tool recorded for the module, or None when it has none."""
+    if tool_results is None:
+        return None
+    try:
+        doc = json.loads((tool_results / module_path / "checklist.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    checks = doc.get("checks") if isinstance(doc, dict) else None
+    if not isinstance(checks, dict) or not isinstance(doc.get("items"), list):
+        return None
+    records = [c for c in checks.values() if isinstance(c, dict) and c.get("id") and c.get("category") in CATEGORY_LABELS]
+    summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
+    tool = doc.get("tool") if isinstance(doc.get("tool"), dict) else {}
+    return records, {"rows": summary, "tool_version": str(tool.get("version", ""))}
+
+
 def normalize_module(record_module: str, root: Path) -> str:
     """Reduce an absolute or root-relative module path to root-relative."""
     path = Path(record_module)
@@ -116,7 +145,9 @@ def normalize_module(record_module: str, root: Path) -> str:
         return path.as_posix().strip("/")
 
 
-def render_module_page(module_path: str, checks: list[dict], *, ref: str, commit: str, generated_at: str) -> str:
+def render_module_page(
+    module_path: str, checks: list[dict], *, ref: str, commit: str, generated_at: str, checklist_href: str = ""
+) -> str:
     rows = []
     for category in CATEGORY_LABELS:
         in_category = [c for c in checks if c.get("category") == category]
@@ -151,7 +182,9 @@ def render_module_page(module_path: str, checks: list[dict], *, ref: str, commit
         f"<h1>Checklist checks \u2014 <code>{html.escape(module_path)}</code></h1>"
         f'<div class="meta"><a href="../index.html">\u2190 module</a> &middot; '
         f"<code>{html.escape(ref)}</code> @ <code>{html.escape(commit[:12])}</code> "
-        f"&middot; generated {html.escape(generated_at)}</div>"
+        f"&middot; generated {html.escape(generated_at)}"
+        + (f' &middot; <a href="{html.escape(checklist_href)}">filled checklist</a>' if checklist_href else "")
+        + "</div>"
         "<table><thead><tr><th>ID</th><th>Check</th><th>Status</th><th>Notes</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
         "</body></html>\n"
@@ -174,6 +207,14 @@ def main(argv=None) -> int:
         "--extra-results", type=Path, action="append", default=[],
         help="JSON-Lines file(s) of additional check results to merge (from build-level checks)",
     )
+    parser.add_argument(
+        "--tool-results", type=Path, default=None,
+        help="Directory of <module>/checklist.json + checklist.md written by fprime-auto-checklist",
+    )
+    parser.add_argument(
+        "--checklist-subdirectory", default="checklist",
+        help='Subdirectory under each module for the filled checklist (default: "checklist")',
+    )
     parser.add_argument("--ref", default="", help="Source ref name")
     parser.add_argument("--commit", default="", help="Source commit SHA")
     parser.add_argument(
@@ -195,10 +236,12 @@ def main(argv=None) -> int:
     scratch_dir = tempfile.TemporaryDirectory(prefix="component-checks-")
     results_file = Path(scratch_dir.name) / "_checks_results.jsonl"
 
+    from_tool = {m: found for m in modules if (found := tool_checks(args.tool_results, m)) is not None}
     for module_path in modules:
-        run_static_checks(module_path, root, results_file)
+        if module_path not in from_tool:
+            run_static_checks(module_path, root, results_file)
 
-    by_module: dict[str, list[dict]] = {m: [] for m in modules}
+    by_module: dict[str, list[dict]] = {m: list(from_tool[m][0]) if m in from_tool else [] for m in modules}
     sources = [results_file] + list(args.extra_results)
     for source in sources:
         if not source.is_file():
@@ -232,6 +275,20 @@ def main(argv=None) -> int:
         any_failed = any_failed or failed > 0
         out_dir = args.dest / module_path / args.checks_subdirectory
         out_dir.mkdir(parents=True, exist_ok=True)
+        checklist = {}
+        checklist_href = ""
+        checklist_dir = args.dest / module_path / args.checklist_subdirectory
+        if module_path in from_tool:
+            checklist = from_tool[module_path][1]
+            checklist_dir.mkdir(parents=True, exist_ok=True)
+            for name in ("checklist.md", "checklist.json"):
+                source = args.tool_results / module_path / name
+                if source.is_file():
+                    shutil.copyfile(source, checklist_dir / name)
+            checklist_href = f"../{args.checklist_subdirectory}/checklist.md"
+        elif args.tool_results is not None and checklist_dir.is_dir():
+            # The tool ran but not for this module: a checklist of an older commit must not stay published.
+            shutil.rmtree(checklist_dir)
         (out_dir / "summary.json").write_text(
             json.dumps(
                 {
@@ -243,6 +300,7 @@ def main(argv=None) -> int:
                     "failed": failed,
                     "skipped": skipped,
                     "checks": checks,
+                    **({"checklist": checklist} if checklist else {}),
                 },
                 indent=2,
             )
@@ -251,7 +309,12 @@ def main(argv=None) -> int:
         )
         (out_dir / "index.html").write_text(
             render_module_page(
-                module_path, checks, ref=args.ref, commit=args.commit, generated_at=generated_at
+                module_path,
+                checks,
+                ref=args.ref,
+                commit=args.commit,
+                generated_at=generated_at,
+                checklist_href=checklist_href,
             ),
             encoding="utf-8",
         )

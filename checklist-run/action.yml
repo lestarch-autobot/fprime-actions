@@ -1,0 +1,90 @@
+name: "F´ checklists (run)"
+description: >
+  Fill the F´ Component Development Checklist for every module with
+  fprime-auto-checklist and upload the results (checklist.md and
+  checklist.json per module) as an artifact.  Run it in a job that has the
+  F´ tools and, for the static-analysis rows, the clang-tidy-scan results.
+  On a pull request the rows that other jobs decide are left UNCHECKED here
+  and filled in by checklist-summary from those jobs' evidence; for the
+  run-for-record, pass the collected evidence.  About a minute for 170
+  modules on a hosted runner.
+inputs:
+  working-directory:
+    description: "Project checkout (modules are discovered here)"
+    required: false
+    default: "."
+  sarif:
+    description: "Whole-project scan results (clang-tidy-scan's 'sarif' output); without it the analysis rows are UNCHECKED"
+    required: false
+    default: ""
+  evidence:
+    description: "Directory of evidence records (checklist-collect's 'evidence' output); empty for none"
+    required: false
+    default: ""
+  commit:
+    description: "Commit being checked"
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  only-with-checklist:
+    description: "If 'true', only modules with a committed docs/checklist.md are run"
+    required: false
+    default: "false"
+  ci-status:
+    description: >
+      If 'true', row 5.5 (CI passes) is decided from the commit's check runs,
+      read with the job's token (needs permissions: { checks: read }).  Leave
+      'false' while the commit's other jobs are still running.
+    required: false
+    default: "false"
+  artifact-name:
+    description: "Name of the uploaded artifact; empty to skip the upload"
+    required: false
+    default: "checklist-results"
+  tool-version:
+    description: "Git ref of fprime-auto-checklist"
+    required: false
+    default: "main"
+outputs:
+  results:
+    description: "Directory holding <module>/checklist.md and checklist.json"
+    value: ${{ steps.run.outputs.results }}
+runs:
+  using: "composite"
+  steps:
+    - name: "Install checklist tool"
+      uses: nasa/fprime-actions/checklist-setup@devel
+      with:
+        tool-version: ${{ inputs.tool-version }}
+    - name: "Run checklists"
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        COMMON_PATH: ${{ github.action_path }}/../coverage-common
+        SARIF: ${{ inputs.sarif }}
+        EVIDENCE: ${{ inputs.evidence }}
+        COMMIT: ${{ inputs.commit }}
+        ONLY_WITH_CHECKLIST: ${{ inputs.only-with-checklist }}
+        GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
+      run: |
+        set -euo pipefail
+        OUT="${RUNNER_TEMP}/checklist-results"
+        rm -rf "$OUT"; mkdir -p "$OUT"
+        python3 "${COMMON_PATH}/scripts/discover.py" --root . > "${RUNNER_TEMP}/checklist-modules.jsonl"
+        ARGS=()
+        [ -n "$SARIF" ] && ARGS+=(--sarif "$SARIF")
+        [ "$ONLY_WITH_CHECKLIST" = "true" ] && ARGS+=(--only-with-checklist)
+        python3 "${ACTION_PATH}/scripts/run_modules.py" --root . --dest "$OUT" \
+          --modules-jsonl "${RUNNER_TEMP}/checklist-modules.jsonl" \
+          --evidence "${EVIDENCE:-${RUNNER_TEMP}/checklist-no-evidence}" \
+          --commit "$COMMIT" --repository "$GITHUB_REPOSITORY" "${ARGS[@]}"
+        find "$OUT" -name '*.work' -prune -exec rm -rf {} +
+        echo "results=$OUT" >> "$GITHUB_OUTPUT"
+    - name: "Upload checklists"
+      if: inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.run.outputs.results }}
+        retention-days: 14

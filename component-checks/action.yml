@@ -34,6 +34,37 @@ inputs:
       published summaries.
     required: false
     default: ""
+  checklist:
+    description: >
+      If 'true', run-for-record: collect the evidence that this commit's
+      other workflow runs uploaded with checklist-evidence and the scan of
+      clang-tidy-scan, fill every module's checklist with
+      fprime-auto-checklist, and publish checklist.md / checklist.json under
+      each module next to the check results.  The checks published are then
+      the ones the tool recorded.  Needs the F´ tools on PATH and
+      permissions: { actions: read, checks: read } besides contents: write.
+    required: false
+    default: "false"
+  checklist-subdirectory:
+    description: "Subdirectory under each module in the baseline branch holding the filled checklist"
+    required: false
+    default: "checklist"
+  evidence-events:
+    description: "Space-separated workflow events whose runs of this commit supply evidence"
+    required: false
+    default: "schedule push workflow_dispatch"
+  feed-artifact-prefix:
+    description: "With checklist: artifact name prefix of another engine's SARIF in this commit's runs (e.g. 'codeql-jpl-sarif-'); empty for none"
+    required: false
+    default: ""
+  feed-rules:
+    description: "With checklist: whitespace-separated rule ids whose findings are also taken from that engine"
+    required: false
+    default: ""
+  tool-version:
+    description: "Git ref of fprime-auto-checklist (default: the latest)"
+    required: false
+    default: "main"
   config-file:
     description: >
       Path (relative to working-directory) of the checklist config file
@@ -65,6 +96,37 @@ runs:
           *)           echo "ref-type=branch" >> "$GITHUB_OUTPUT" ;;
         esac
 
+    - name: "Install checklist tool"
+      if: inputs.checklist == 'true' && github.event.repository.fork == false
+      uses: nasa/fprime-actions/checklist-setup@devel
+      with:
+        tool-version: ${{ inputs.tool-version }}
+
+    - name: "Collect evidence of this commit"
+      id: collect
+      if: inputs.checklist == 'true' && github.event.repository.fork == false
+      uses: nasa/fprime-actions/checklist-collect@devel
+      with:
+        commit: ${{ github.sha }}
+        events: ${{ inputs.evidence-events }}
+        feed-artifact-prefix: ${{ inputs.feed-artifact-prefix }}
+        feed-rules: ${{ inputs.feed-rules }}
+
+    - name: "Fill checklists"
+      id: checklists
+      if: inputs.checklist == 'true' && github.event.repository.fork == false
+      # A module the tool fails on falls back to the static checks below.
+      continue-on-error: true
+      uses: nasa/fprime-actions/checklist-run@devel
+      with:
+        working-directory: ${{ inputs.working-directory }}
+        sarif: ${{ steps.collect.outputs.sarif }}
+        evidence: ${{ steps.collect.outputs.evidence }}
+        commit: ${{ github.sha }}
+        ci-status: "true"
+        artifact-name: "checklist-record"
+        tool-version: ${{ inputs.tool-version }}
+
     - name: "Publish check results to baseline branch"
       id: publish
       if: github.event.repository.fork == false
@@ -79,6 +141,8 @@ runs:
         CHECKS_SUBDIR: ${{ inputs.checks-subdirectory }}
         SDD_SUBDIR: ${{ inputs.sdd-subdirectory }}
         EXTRA_RESULTS: ${{ inputs.extra-results }}
+        TOOL_RESULTS: ${{ steps.checklists.outputs.results }}
+        CHECKLIST_SUBDIR: ${{ inputs.checklist-subdirectory }}
         COMMIT_SHA: ${{ github.sha }}
         CONFIG_FILE: ${{ inputs.config-file }}
       run: |
@@ -95,6 +159,7 @@ runs:
         EXTRA_LIST="${RUNNER_TEMP:-/tmp}/checks-extra-results.txt"
         printf '%s\n' "$EXTRA_RESULTS" | sed '/^[[:space:]]*$/d' > "$EXTRA_LIST"
         export EXTRA_LIST
+        export TOOL_RESULTS CHECKLIST_SUBDIR
 
         # Resolve the config path against the source checkout so it is still
         # found when the command runs against the baseline worktree.
@@ -110,6 +175,9 @@ runs:
           bash -c 'EXTRA_ARGS=(); while IFS= read -r f; do
             EXTRA_ARGS+=(--extra-results "$f")
           done < "$EXTRA_LIST"
+          if [ -n "$TOOL_RESULTS" ]; then
+            EXTRA_ARGS+=(--tool-results "$TOOL_RESULTS" --checklist-subdirectory "$CHECKLIST_SUBDIR")
+          fi
           python3 "${CHECKS_PATH}/scripts/run_checks.py" \
             --root "$REPO_ROOT" \
             --dest "$BASELINE_DIR" \
