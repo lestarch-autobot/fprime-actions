@@ -512,6 +512,14 @@ def test_sdd_grading() -> None:
         "sdd: ordinary words are not placeholders",
         tier(_sdd_doc(("## Introduction", "A placeholder CRC; fill in the member. This needs to be done."))) == "silver",
     )
+    check(
+        "sdd: an Overview inside Design is not the introduction",
+        tier("# X\n\n## Design\n\n### Overview\n\nhi\n", with_model=False) == "bronze",
+    )
+    check(
+        "sdd: a heading merely holding 'overview' does not replace the title text",
+        tier("# X\n\nReal intro text here.\n\n## Design Overview\n\nTODO\n", with_model=False) == "silver",
+    )
     check("sdd: lower-case tbd is a placeholder", tier(_sdd_doc(("## Introduction", "tbd"))) == "bronze")
     commented = "# Title\n\n## Introduction\n\n<!-- Describe the\ncomponent -->\n\n## Design\n\n<!-- x -->\n\n| | |\n|---|---|\n| | |\n"
     check("sdd: a template of comments and empty tables is bronze", tier(commented) == "bronze")

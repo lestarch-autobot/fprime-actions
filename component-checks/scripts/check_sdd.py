@@ -290,9 +290,14 @@ def grade_sdd(
     def has_table(*keywords: str) -> bool:
         return any(s.has_table for s in headed if any(k in s.key for k in keywords))
 
-    has_intro = is_filled(*_INTRO_KEYWORDS) or (
-        _find(headed, *_INTRO_KEYWORDS) is None and title is not None and title.own_filled
-    )
+    # The introduction is a top-level section headed exactly so; without
+    # that heading, the text directly under the title.
+    top_level = min((s.level for s in headed), default=0)
+    intros = [s for s in headed if s.level == top_level and s.key in _INTRO_KEYWORDS]
+    if intros:
+        has_intro = any(s.filled for s in intros)
+    else:
+        has_intro = title is not None and title.own_filled
     gold_missing: list[str] = []
     if not has_intro:
         gold_missing.append("introduction section")
@@ -303,8 +308,7 @@ def grade_sdd(
 
     platinum_missing: list[str] = []
     for name in thresholds.sections:
-        keywords = _INTRO_KEYWORDS if name == "introduction" else (name,)
-        if name not in ("introduction", "design") and not is_filled(*keywords):
+        if name not in ("introduction", "design") and not is_filled(name):
             platinum_missing.append(f"{name} section")
     if not has_table("requirement"):
         platinum_missing.append("requirements table")

@@ -807,12 +807,12 @@ def build_catalog(
             codeql_entry.setdefault("tier", codeql_tier(agg.get("worst")))
         checks_entry = None
         if m.checks_summary is not None:
-            passed = int(m.checks_summary.get("passed", 0) or 0)
-            failed = int(m.checks_summary.get("failed", 0) or 0)
+            passed = _count(m.checks_summary.get("passed"))
+            failed = _count(m.checks_summary.get("failed"))
             checks_entry = {
                 "passed": passed,
                 "failed": failed,
-                "skipped": int(m.checks_summary.get("skipped", 0) or 0),
+                "skipped": _count(m.checks_summary.get("skipped")),
                 "tier": m.checks_tier,
                 "report": m.checks_report,
             }
