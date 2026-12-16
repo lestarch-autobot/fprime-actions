@@ -5,8 +5,10 @@ description: >
   or NO to YES against the published checklists of the base branch, the NO
   rows of the components the pull request changes, and coverage drops of
   more than a threshold.  Call it from a workflow_run job listing every
-  workflow that uploads checklist artifacts; the comment is rebuilt in place
-  as each finishes, and rows whose evidence has not arrived read UNCHECKED.
+  workflow that uploads checklist artifacts.  The comment is written once per
+  full run: when the last of those workflows of the commit has finished (and
+  again if one is re-run).  A row a finished job did not decide reads
+  UNCHECKED; "CI passes" (5.5) is left out, the pull request shows it.
 
   It runs in the base repository's context with pull-requests: write, so it
   never checks out or executes pull-request code: it only reads the
@@ -66,14 +68,23 @@ runs:
           core.setOutput('head-sha', pull.head.sha);
           core.setOutput('head-repository', pull.head.repo.full_name);
           core.setOutput('base-ref', pull.base.ref);
-    - name: "Install checklist tool"
+    # One comment per full run: only the call that finds every listed workflow done goes on.
+    - name: "Wait for the pull request's workflows"
+      id: gate
       if: steps.pr.outputs.number != ''
+      uses: nasa/fprime-actions/workflows-done@devel
+      with:
+        commit: ${{ steps.pr.outputs.head-sha }}
+        events: "pull_request"
+        head-repository: ${{ steps.pr.outputs.head-repository }}
+    - name: "Install checklist tool"
+      if: steps.gate.outputs.done == 'true'
       uses: nasa/fprime-actions/checklist-setup@devel
       with:
         tool-version: ${{ inputs.tool-version }}
     - name: "Collect the pull request's checklist artifacts"
       id: collect
-      if: steps.pr.outputs.number != ''
+      if: steps.gate.outputs.done == 'true'
       uses: nasa/fprime-actions/checklist-collect@devel
       with:
         commit: ${{ steps.pr.outputs.head-sha }}
@@ -83,7 +94,7 @@ runs:
         feed-rules: ${{ inputs.feed-rules }}
     - name: "Fetch the published checklists of the base branch"
       id: baseline
-      if: steps.pr.outputs.number != ''
+      if: steps.gate.outputs.done == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -104,7 +115,7 @@ runs:
         echo "dir=$DIR" >> "$GITHUB_OUTPUT"
     - name: "Build the summary"
       id: summary
-      if: steps.pr.outputs.number != ''
+      if: steps.gate.outputs.done == 'true'
       shell: bash
       env:
         RESULTS: ${{ steps.collect.outputs.results }}
@@ -131,7 +142,7 @@ runs:
         echo "ready=true" >> "$GITHUB_OUTPUT"
         echo "path=$OUT" >> "$GITHUB_OUTPUT"
     - name: "Post sticky comment"
-      if: steps.pr.outputs.number != '' && steps.summary.outputs.ready == 'true'
+      if: steps.gate.outputs.done == 'true' && steps.summary.outputs.ready == 'true'
       uses: actions/github-script@v7
       env:
         SUMMARY_PATH: ${{ steps.summary.outputs.path }}

@@ -1,0 +1,54 @@
+name: "F´ workflows done"
+description: >
+  Tell whether every listed workflow's run of a commit has finished, so a
+  workflow_run job (which fires as each workflow finishes) acts once per
+  full CI run: on the call that finds the last one done.  The latest run
+  of each workflow decides, so a re-run makes the caller act again.  Reads
+  run metadata only; needs actions: read.
+inputs:
+  commit:
+    description: "Commit whose runs are read"
+    required: true
+  workflows:
+    description: "Workflow names, one per line.  Empty: the workflow_run list of the calling workflow file"
+    required: false
+    default: ""
+  events:
+    description: "Only runs of these events count, comma separated (e.g. 'pull_request'); empty for any"
+    required: false
+    default: ""
+  head-repository:
+    description: "Only runs whose head is this repository (owner/name) count; empty for any"
+    required: false
+    default: ""
+  require-all:
+    description: >
+      'true': every listed workflow must have a finished run of the commit.
+      'false' (default): a workflow with no run of the commit is not waited
+      for (path filters keep it from running on some pull requests).
+    required: false
+    default: "false"
+outputs:
+  done:
+    description: "'true' when nothing listed is still running (and, with require-all, nothing is absent)"
+    value: ${{ steps.done.outputs.done }}
+  waiting:
+    description: "The workflows waited for, comma separated"
+    value: ${{ steps.done.outputs.waiting }}
+runs:
+  using: "composite"
+  steps:
+    - name: "Check the commit's workflow runs"
+      id: done
+      uses: actions/github-script@v7
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        COMMIT: ${{ inputs.commit }}
+        WORKFLOWS: ${{ inputs.workflows }}
+        EVENTS: ${{ inputs.events }}
+        HEAD_REPOSITORY: ${{ inputs.head-repository }}
+        REQUIRE_ALL: ${{ inputs.require-all }}
+      with:
+        script: |
+          const { main } = require(`${process.env.ACTION_PATH}/done.js`);
+          await main({ github, context, core });

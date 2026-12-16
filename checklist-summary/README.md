@@ -9,7 +9,11 @@ Posts one sticky pull-request comment with:
 
 It replaces `coverage-check` + `coverage-comment`. Run it from a
 `workflow_run` workflow that lists every workflow uploading checklist
-artifacts; it rebuilds the comment as each finishes. It never checks out or
+artifacts. It writes the comment once per full run: each call checks
+(`workflows-done`) whether every workflow in that list has finished for the
+commit, and only the last one posts; a re-run posts again. A row a finished
+job did not decide reads UNCHECKED and is reported as a change; "CI passes"
+(5.5) is left out, since the pull request shows it. It never checks out or
 runs pull-request code.
 
 ```yaml
