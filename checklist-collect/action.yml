@@ -3,6 +3,9 @@ description: >
   Download, from every workflow run of one commit, the artifacts the
   checklist actions upload: checklist-evidence-* (checklist-evidence),
   checklist-results (checklist-run) and checklist-scan (clang-tidy-scan).
+  A run that belongs to another commit than the one it reports on (started
+  by workflow_run or workflow_dispatch) uploads its records as
+  checklist-evidence-relay-<commit>; those are collected too.
   Needs permissions: { actions: read }.  Only data is downloaded; nothing
   from the artifacts is executed.
 inputs:
