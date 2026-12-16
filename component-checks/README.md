@@ -10,6 +10,16 @@ and CodeQL (static analysis) badges.
 Post-merge/git-side steps of the checklist (test code committed to git, CI
 pipeline status) are intentionally **not** implemented here.
 
+## Run-for-record checklists
+
+With `checklist: true` the action also fills every module's checklist with
+[fprime-auto-checklist](https://github.com/LeStarch/fprime-auto-checklist)
+from the evidence this commit's other workflow runs uploaded (see
+[`checklist-run`](../checklist-run/)), and publishes
+`<module>/checklist/checklist.md` and `checklist.json` on the baseline
+branch. The published checks are then the ones the tool recorded. The job
+needs the F´ tools and `permissions: { contents: write, actions: read, checks: read }`.
+
 ## The check scripts
 
 Every script lives in [`scripts/`](scripts/), takes `--module <dir>`, prints

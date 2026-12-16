@@ -1,0 +1,80 @@
+name: "F´ checklist evidence (collect)"
+description: >
+  Download, from every workflow run of one commit, the artifacts the
+  checklist actions upload: checklist-evidence-* (checklist-evidence),
+  checklist-results (checklist-run) and checklist-scan (clang-tidy-scan).
+  Needs permissions: { actions: read }.  Only data is downloaded; nothing
+  from the artifacts is executed.
+inputs:
+  commit:
+    description: "Commit whose runs are read"
+    required: true
+  events:
+    description: "Space-separated workflow events whose runs are read"
+    required: false
+    default: "schedule push workflow_dispatch"
+  head-repository:
+    description: "Only runs of this head repository are read (default: this repository)"
+    required: false
+    default: ${{ github.repository }}
+  feed-artifact-prefix:
+    description: >
+      Also download the artifacts whose name starts with this (SARIF of
+      another engine, e.g. 'codeql-jpl-sarif-'); empty for none
+    required: false
+    default: ""
+  feed-rules:
+    description: >
+      Whitespace-separated rule ids.  When the feed artifacts and a scan are
+      both found, the feed's findings for these rules are added to the scan
+      (see clang-tidy-scan); the 'sarif' output is then the merged file.
+      Needs fprime-auto-checklist installed (checklist-setup).
+    required: false
+    default: ""
+outputs:
+  evidence:
+    description: "Directory of the evidence records"
+    value: ${{ steps.collect.outputs.dir }}/evidence
+  results:
+    description: "Directory of the newest checklist-results artifact (empty directory when none)"
+    value: ${{ steps.collect.outputs.dir }}/results
+  sarif:
+    description: "Path of the newest scan's SARIF file, or empty"
+    value: ${{ steps.collect.outputs.sarif }}
+runs:
+  using: "composite"
+  steps:
+    - name: "Collect checklist artifacts"
+      id: collect
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ACTION_PATH: ${{ github.action_path }}
+        COMMIT: ${{ inputs.commit }}
+        EVENTS: ${{ inputs.events }}
+        HEAD_REPOSITORY: ${{ inputs.head-repository }}
+        FEED_PREFIX: ${{ inputs.feed-artifact-prefix }}
+        FEED_RULES: ${{ inputs.feed-rules }}
+      run: |
+        set -euo pipefail
+        DIR="${RUNNER_TEMP}/checklist-collected"
+        rm -rf "$DIR"
+        bash "${ACTION_PATH}/scripts/collect.sh" "$GITHUB_REPOSITORY" "$COMMIT" "$DIR" "$EVENTS" "$HEAD_REPOSITORY" "$FEED_PREFIX"
+        echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+        SARIF="$DIR/scan/checklist.sarif"
+        if [ -f "$SARIF" ] && [ -n "$FEED_RULES" ] && [ -n "$(find "$DIR/feed" -name '*.sarif' -print -quit)" ]; then
+          ARGS=()
+          for rule in $FEED_RULES; do ARGS+=(--feed-rule "$rule"); done
+          # A feed that cannot be merged leaves the scan as it is.
+          if python3 -m fprime_auto_checklist merge-sarif --sarif "$SARIF" --feed-sarif "$DIR/feed" \
+               "${ARGS[@]}" -o "$DIR/scan/merged.sarif"; then
+            SARIF="$DIR/scan/merged.sarif"
+          else
+            echo "::warning::The feed could not be merged into the scan; the scan is used alone."
+          fi
+        fi
+        if [ -f "$SARIF" ]; then
+          echo "sarif=$SARIF" >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif=" >> "$GITHUB_OUTPUT"
+        fi

@@ -562,6 +562,53 @@ def test_run_checks_and_catalog() -> None:
         )
         check("run_checks: --gate exits 1", code == 1)
 
+        # Tool results: the tool's checks replace the static ones and its checklist is published.
+        tool = Path(tmp) / "tool"
+        (tool / "Svc" / "Widget").mkdir(parents=True)
+        (tool / "Svc" / "Widget" / "checklist.md").write_text("# Checklist\n")
+        (tool / "Svc" / "Widget" / "checklist.json").write_text(
+            json.dumps(
+                {
+                    "tool": {"version": "9.9"},
+                    "summary": {"YES": 3, "NO": 1},
+                    "items": [],
+                    "checks": {
+                        "U1": {"id": "U1", "category": "unit-testing", "status": "pass"},
+                        "ZZ": {"id": "ZZ", "category": "not-a-category", "status": "pass"},
+                    },
+                }
+            )
+        )
+        code, out = run(
+            run_checks.main,
+            ["--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--tool-results", str(tool)],
+        )
+        published = json.loads(summary_path.read_text())
+        check(
+            "run_checks: tool checks published",
+            code == 0 and [c["id"] for c in published["checks"]] == ["U1"],
+            out,
+        )
+        check(
+            "run_checks: tool row counts recorded",
+            published["checklist"] == {"rows": {"YES": 3, "NO": 1}, "tool_version": "9.9"},
+        )
+        check(
+            "run_checks: checklist published",
+            (dest / "Svc" / "Widget" / "checklist" / "checklist.md").is_file()
+            and "filled checklist" in (summary_path.parent / "index.html").read_text(),
+        )
+        code, _ = run(
+            run_checks.main,
+            ["--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--tool-results", str(Path(tmp) / "none")],
+        )
+        check(
+            "run_checks: stale checklist removed, static checks used",
+            code == 0
+            and not (dest / "Svc" / "Widget" / "checklist").exists()
+            and "R1" in {c["id"] for c in json.loads(summary_path.read_text())["checks"]},
+        )
+
         # SDD grades published: Widget has an SDD, Empty does not
         (root / "Svc" / "Empty").mkdir(parents=True)
         sdd_modules_jsonl = Path(tmp) / "sdd-modules.jsonl"

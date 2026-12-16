@@ -1,0 +1,106 @@
+name: "F´ clang-tidy scan"
+description: >
+  Run the F´ checklist rules (the cpp/fprime/* rule set, as clang-tidy
+  checks) over every translation unit of a build, and publish the findings
+  the way other static analysis is published: a job summary, a SARIF
+  artifact, and code-scanning alerts.  Run it after a build in a job that
+  already has one; the scan itself takes about a minute on a hosted runner.
+  Findings of another engine (e.g. CodeQL) can be fed in for named rules.
+inputs:
+  project:
+    description: "F´ project checkout the build was made in"
+    required: false
+    default: "."
+  compile-commands:
+    description: "compile_commands.json of the build (default: found in the project's build cache)"
+    required: false
+    default: ""
+  upload:
+    description: >
+      If 'true', upload the findings to code scanning.  Needs
+      permissions: { security-events: write }; pull requests from forks
+      cannot have it, so the upload is skipped for them.
+    required: false
+    default: "true"
+  category:
+    description: "Code-scanning category of the upload"
+    required: false
+    default: "fprime-checklist-clang-tidy"
+  feed-sarif:
+    description: "SARIF file or directory of another engine whose findings are added for feed-rules"
+    required: false
+    default: ""
+  feed-rules:
+    description: >
+      Whitespace-separated rule ids taken from feed-sarif as well.  List a
+      rule only where the other engine is shown to find more than clang-tidy.
+    required: false
+    default: ""
+  artifact-name:
+    description: "Name of the uploaded SARIF artifact"
+    required: false
+    default: "checklist-scan"
+  tool-version:
+    description: "Git ref of fprime-auto-checklist"
+    required: false
+    default: "main"
+  llvm-version:
+    description: "LLVM major version"
+    required: false
+    default: "15"
+outputs:
+  sarif:
+    description: "Path of the SARIF file"
+    value: ${{ steps.scan.outputs.sarif }}
+runs:
+  using: "composite"
+  steps:
+    - name: "Install checklist tool and plugin"
+      id: setup
+      uses: nasa/fprime-actions/checklist-setup@devel
+      with:
+        tool-version: ${{ inputs.tool-version }}
+        plugin: "true"
+        llvm-version: ${{ inputs.llvm-version }}
+    - name: "Scan"
+      id: scan
+      shell: bash
+      working-directory: ${{ inputs.project }}
+      env:
+        CLANG_TIDY: ${{ steps.setup.outputs.clang-tidy }}
+        PLUGIN: ${{ steps.setup.outputs.tidy-plugin }}
+        COMPILE_COMMANDS: ${{ inputs.compile-commands }}
+        FEED_SARIF: ${{ inputs.feed-sarif }}
+        FEED_RULES: ${{ inputs.feed-rules }}
+      run: |
+        set -euo pipefail
+        OUT="${RUNNER_TEMP}/checklist-scan"
+        rm -rf "$OUT"; mkdir -p "$OUT"
+        ARGS=()
+        [ -n "$COMPILE_COMMANDS" ] && ARGS+=(--compile-commands "$COMPILE_COMMANDS")
+        if [ -n "$FEED_SARIF" ] && [ -e "$FEED_SARIF" ]; then
+          ARGS+=(--feed-sarif "$FEED_SARIF")
+          for rule in $FEED_RULES; do ARGS+=(--feed-rule "$rule"); done
+        fi
+        python3 -m fprime_auto_checklist scan --project . \
+          --clang-tidy "$CLANG_TIDY" --tidy-plugin "$PLUGIN" --jobs "$(nproc)" \
+          --work-dir "${RUNNER_TEMP}/checklist-scan-work" \
+          -o "$OUT/checklist.sarif" --markdown "$OUT/scan.md" "${ARGS[@]}"
+        cat "$OUT/scan.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "sarif=$OUT/checklist.sarif" >> "$GITHUB_OUTPUT"
+        echo "dir=$OUT" >> "$GITHUB_OUTPUT"
+    - name: "Upload SARIF artifact"
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.scan.outputs.dir }}
+        retention-days: 14
+    - name: "Upload to code scanning"
+      if: >
+        inputs.upload == 'true' &&
+        (github.event_name != 'pull_request' ||
+         github.event.pull_request.head.repo.full_name == github.repository)
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: ${{ inputs.category }}

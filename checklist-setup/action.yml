@@ -1,0 +1,123 @@
+name: "F´ checklist tool (setup)"
+description: >
+  Install fprime-auto-checklist, the tool that fills the F´ Component
+  Development Checklist, and optionally build its clang-tidy plugin (cached
+  per tool revision and LLVM version).  Other checklist-* actions call this
+  themselves; call it directly only to use the tool in your own steps.
+inputs:
+  tool-version:
+    description: >
+      Git ref of the tool to install (branch, tag or commit).  The default
+      follows the latest tool; set a tag or commit to hold a version.
+    required: false
+    default: "main"
+  tool-repository:
+    description: "Repository of the tool, as owner/name"
+    required: false
+    default: "LeStarch/fprime-auto-checklist"
+  plugin:
+    description: "If 'true', also build the clang-tidy plugin (Linux only)"
+    required: false
+    default: "false"
+  llvm-version:
+    description: "LLVM major version the plugin is built against and run with"
+    required: false
+    default: "15"
+outputs:
+  tool-commit:
+    description: "Commit of the tool that was installed"
+    value: ${{ steps.resolve.outputs.commit }}
+  clang-tidy:
+    description: "clang-tidy executable matching the plugin (empty unless plugin is 'true')"
+    value: ${{ steps.plugin.outputs.clang-tidy }}
+  tidy-plugin:
+    description: "Path of the built plugin (empty unless plugin is 'true')"
+    value: ${{ steps.plugin.outputs.tidy-plugin }}
+runs:
+  using: "composite"
+  steps:
+    - name: "Resolve tool revision"
+      id: resolve
+      shell: bash
+      env:
+        TOOL_REPOSITORY: ${{ inputs.tool-repository }}
+        TOOL_VERSION: ${{ inputs.tool-version }}
+      run: |
+        set -euo pipefail
+        URL="https://github.com/${TOOL_REPOSITORY}.git"
+        COMMIT="$(git ls-remote "$URL" "$TOOL_VERSION" "refs/tags/${TOOL_VERSION}^{}" | tail -1 | cut -f1)"
+        # Not a branch or tag: take it as a commit id.
+        COMMIT="${COMMIT:-$TOOL_VERSION}"
+        echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+        echo "source=${RUNNER_TEMP}/fprime-auto-checklist" >> "$GITHUB_OUTPUT"
+        echo "fprime-auto-checklist: ${TOOL_REPOSITORY}@${COMMIT}"
+    - name: "Install fprime-auto-checklist"
+      shell: bash
+      env:
+        TOOL_REPOSITORY: ${{ inputs.tool-repository }}
+        COMMIT: ${{ steps.resolve.outputs.commit }}
+        SOURCE: ${{ steps.resolve.outputs.source }}
+      run: |
+        set -euo pipefail
+        if [ ! -d "$SOURCE/.git" ]; then
+          git init -q "$SOURCE"
+          git -C "$SOURCE" fetch -q --depth 1 "https://github.com/${TOOL_REPOSITORY}.git" "$COMMIT"
+          git -C "$SOURCE" checkout -q FETCH_HEAD
+        fi
+        # Into the active environment when there is one (the F´ virtual
+        # environment); otherwise for the user, past PEP 668 on hosted runners.
+        if python3 -c 'import sys; sys.exit(sys.prefix == sys.base_prefix)'; then
+          python3 -m pip install --quiet "$SOURCE"
+        else
+          python3 -m pip install --quiet --user --break-system-packages "$SOURCE" \
+            || python3 -m pip install --quiet --user "$SOURCE"
+          python3 -c 'import site; print(site.USER_BASE + "/bin")' >> "$GITHUB_PATH"
+        fi
+        python3 -m fprime_auto_checklist --version
+    - name: "Restore plugin"
+      id: plugin-cache
+      if: inputs.plugin == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/fprime-tidy-plugin
+        key: fprime-tidy-plugin-${{ runner.os }}-${{ runner.arch }}-llvm${{ inputs.llvm-version }}-${{ steps.resolve.outputs.commit }}
+    - name: "Install LLVM"
+      if: inputs.plugin == 'true'
+      shell: bash
+      env:
+        LLVM: ${{ inputs.llvm-version }}
+        CACHE_HIT: ${{ steps.plugin-cache.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        PACKAGES="clang-tidy-${LLVM}"
+        # The development packages are only needed to build the plugin.
+        if [ "$CACHE_HIT" != "true" ]; then
+          PACKAGES="${PACKAGES} llvm-${LLVM}-dev libclang-${LLVM}-dev clang-${LLVM}"
+        fi
+        APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+        $APT update -qq
+        $APT install -y -qq --no-install-recommends ${PACKAGES}
+    - name: "Build plugin"
+      if: inputs.plugin == 'true' && steps.plugin-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        LLVM: ${{ inputs.llvm-version }}
+        SOURCE: ${{ steps.resolve.outputs.source }}
+        OUT: ${{ runner.temp }}/fprime-tidy-plugin
+      run: |
+        set -euo pipefail
+        cmake -S "$SOURCE/native" -B "$OUT" -DCMAKE_BUILD_TYPE=Release \
+          -DClang_DIR="/usr/lib/llvm-${LLVM}/lib/cmake/clang" > /dev/null
+        cmake --build "$OUT" -j"$(nproc)"
+    - name: "Locate plugin"
+      id: plugin
+      if: inputs.plugin == 'true'
+      shell: bash
+      env:
+        LLVM: ${{ inputs.llvm-version }}
+        OUT: ${{ runner.temp }}/fprime-tidy-plugin
+      run: |
+        set -euo pipefail
+        test -f "$OUT/libFprimeTidy.so"
+        echo "clang-tidy=clang-tidy-${LLVM}" >> "$GITHUB_OUTPUT"
+        echo "tidy-plugin=$OUT/libFprimeTidy.so" >> "$GITHUB_OUTPUT"
