@@ -133,7 +133,18 @@ def tool_checks(tool_results: Path | None, module_path: str) -> tuple[list[dict]
     records = [c for c in checks.values() if isinstance(c, dict) and c.get("id") and c.get("category") in CATEGORY_LABELS]
     summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
     tool = doc.get("tool") if isinstance(doc.get("tool"), dict) else {}
-    return records, {"rows": summary, "tool_version": str(tool.get("version", ""))}
+    # The rows the checklist badge is graded from (see coverage-common _tiers.checklist_tier)
+    items = [
+        {
+            "id": str(item["id"]),
+            "status": str(item.get("status", "")),
+            "stale": any(str(note).startswith("STALE") for note in item.get("notes") or []),
+            "kind": str(item.get("kind", "")),
+        }
+        for item in doc["items"]
+        if isinstance(item, dict) and item.get("id")
+    ]
+    return records, {"rows": summary, "tool_version": str(tool.get("version", "")), "items": items}
 
 
 def normalize_module(record_module: str, root: Path) -> str:

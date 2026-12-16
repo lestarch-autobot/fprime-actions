@@ -76,10 +76,10 @@ inputs:
   config-file:
     description: >
       Path (relative to working-directory) of the checklist config file
-      holding coverage badge-tier thresholds and future reporting settings.
-      Checks-badge tiers use fixed cut-offs (platinum all pass, gold >= 90%,
-      silver >= 80%) and are not configurable here.  Defaults apply when the
-      file does not exist.
+      holding coverage badge-tier thresholds (coverage.tiers) and the
+      sections a complete SDD holds (sdd.sections).  The checklist badge's
+      gates are fixed; see the Grades section of the README.  Defaults apply
+      when the file does not exist.
     required: false
     default: ".github/module-checklist.yml"
 

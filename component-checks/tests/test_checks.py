@@ -54,7 +54,7 @@ import check_topology_build  # noqa: E402
 import check_ut_artifacts  # noqa: E402
 import check_ut_include_dependencies  # noqa: E402
 import run_checks  # noqa: E402
-from _tiers import checks_tier  # noqa: E402
+from _tiers import checklist_tier, checks_summary_tier  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -379,70 +379,225 @@ def test_build_level_checks_offline() -> None:
     )
 
 
-def test_checks_tier() -> None:
-    check("tier: all pass", checks_tier(10, 0) == "platinum")
-    check("tier: 90%+", checks_tier(19, 1) == "gold")
-    check("tier: 90% boundary", checks_tier(9, 1) == "gold")
-    check("tier: 80%+", checks_tier(8, 2) == "silver")
-    check("tier: below", checks_tier(1, 9) == "bronze")
-    check("tier: none", checks_tier(0, 0) == "bronze")
+def _rows(**changed: str) -> list:
+    """A checklist with every row YES, except the ones given as ``i5_3="NO"``."""
+    rows = {"1.1": "YES", "2.1": "N/A", "3.37": "YES", "4.5": "YES", "5.2": "YES", "5.3": "YES", "5.4": "YES", "5.5": "YES"}
+    rows.update({key[1:].replace("_", "."): status for key, status in changed.items()})
+    return [{"id": item_id, "status": status, "stale": False} for item_id, status in rows.items()]
 
 
-_SDD_INTRO = "The component manages widget processing with start and stop commands plus telemetry reporting for operators."
-_SDD_PROSE = (
-    "This section describes the behavior in detail including the handling of "
-    "nominal and off nominal cases plus resource usage and timing constraints."
-)
+def test_checklist_tier() -> None:
+    check("checklist tier: all rows hold", checklist_tier(_rows()) == "platinum")
+    check("checklist tier: no checklist is silver", checklist_tier([]) == "silver" and checklist_tier(None) == "silver")
+    check("checklist tier: CI fails is ungraded", checklist_tier(_rows(i5_5="NO")) == "ungraded")
+    for item in ("i1_1", "i2_1", "i4_5", "i5_2"):
+        check(f"checklist tier: NO in critical {item} is silver", checklist_tier(_rows(**{item: "NO"})) == "silver")
+        check(
+            f"checklist tier: UNCHECKED in critical {item} is silver",
+            checklist_tier(_rows(**{item: "UNCHECKED"})) == "silver",
+        )
+    check("checklist tier: CI UNCHECKED is silver", checklist_tier(_rows(i5_5="UNCHECKED")) == "silver")
+    missing_ci = [row for row in _rows() if row["id"] != "5.5"]
+    check("checklist tier: CI row missing is silver", checklist_tier(missing_ci) == "silver")
+    check("checklist tier: unknown status reads UNCHECKED", checklist_tier(_rows(i1_1="PASSED")) == "silver")
+    check("checklist tier: less critical NO is gold", checklist_tier(_rows(i3_37="NO")) == "gold")
+    check("checklist tier: less critical UNCHECKED is gold", checklist_tier(_rows(i3_37="UNCHECKED")) == "gold")
+    check("checklist tier: close-out NO is gold", checklist_tier(_rows(i5_4="NO")) == "gold")
+    check("checklist tier: REVIEW caps at gold", checklist_tier(_rows(i1_1="REVIEW")) == "gold")
+    check("checklist tier: no hardware run caps at gold", checklist_tier(_rows(i5_3="REVIEW")) == "gold")
+    check("checklist tier: hardware NO caps at gold", checklist_tier(_rows(i5_3="NO")) == "gold")
+    missing_hw = [row for row in _rows() if row["id"] != "5.3"]
+    check("checklist tier: hardware row missing caps at gold", checklist_tier(missing_hw) == "gold")
+    check("checklist tier: hardware N/A by the tool caps at gold", checklist_tier(_rows(i5_3="N/A")) == "gold")
+    for kind in ("review", "override"):
+        decided = _rows(i5_3="N/A")
+        next(row for row in decided if row["id"] == "5.3")["kind"] = kind
+        check(f"checklist tier: hardware N/A by {kind} is platinum", checklist_tier(decided) == "platinum")
+    check("checklist tier: N/A elsewhere never counts", checklist_tier(_rows(i1_1="N/A", i4_5="N/A")) == "platinum")
+    stale = _rows()
+    stale[0]["stale"] = True
+    check("checklist tier: STALE caps at gold", checklist_tier(stale) == "gold")
+    check(
+        "checks summary: rows grade the badge",
+        checks_summary_tier({"passed": 1, "failed": 9, "checklist": {"items": _rows()}}) == "platinum",
+    )
+    check(
+        "checklist tier: statuses read in any case",
+        checklist_tier([*_rows(), {"id": "5.5", "status": "no"}]) == "ungraded",
+    )
+    import catalog
+
+    bad = {"passed": "x", "checklist": {"items": _rows(), "rows": {"YES": "x", "NO": None}}}
+    check("catalog: malformed counts read as 0", catalog._checks_label(bad) == "0 YES")
+    check("catalog: malformed check counts read as 0", catalog._checks_label({"passed": "x"}).endswith("0/0"))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "summary.json"
+        path.write_text(json.dumps({"artifact": "sdd", "tier": "ungraded"}))
+        check("catalog: an SDD summary cannot be ungraded", catalog.load_sdd_summary(path) is None)
+    check(
+        "checks summary: no checklist is silver whatever the checks say",
+        checks_summary_tier({"passed": 10, "failed": 0}) == "silver"
+        and checks_summary_tier({"passed": 0, "failed": 10}) == "silver"
+        and checks_summary_tier(None) == "silver",
+    )
 
 
-def _sdd_doc(sections: int, tables: str = "") -> str:
-    parts = ["# Svc::Widget Component", "## 1. Introduction", _SDD_INTRO]
-    for i in range(2, sections + 2):
-        parts += [f"## {i}. Section {i}", _SDD_PROSE, _SDD_PROSE]
-    if tables:
-        parts += ["## Interfaces", tables]
+_SDD_TEXT = "The component manages widget processing."
+_PORT_TABLE = "| Port | Kind |\n| --- | --- |\n| dataIn | sync input |"
+
+
+def _sdd_doc(*sections: tuple) -> str:
+    """An SDD of ``(heading, body)`` sections under a title."""
+    parts = ["# Svc::Widget Component"]
+    for heading, body in sections:
+        parts += [heading, body]
     return "\n\n".join(parts) + "\n"
+
+
+def _full_sdd(**replaced: str) -> str:
+    """A complete SDD for the Widget fixture; ``replaced`` swaps a section body ("" drops the section)."""
+    ground = "\n\n".join(
+        f"### {kind.replace('_', ' ').title()}\n\n| Name | Description |\n| --- | --- |\n| x | y |"
+        for kind in ("commands", "telemetry", "events", "parameters", "data_products")
+    )
+    bodies = {
+        "introduction": _SDD_TEXT,
+        "requirements": "| Requirement | Description |\n| --- | --- |\n| WID-001 | It works |",
+        "design": "### 3.1 Ports\n\n" + _PORT_TABLE,
+        "ground_interface": ground,
+        "example_uses": "```mermaid\nsequenceDiagram\n```",
+        "idiosyncrasies": "| Documented | Observed |\n| --- | --- |",
+        "tests": "- Unit test list",
+    }
+    bodies.update(replaced)
+    return _sdd_doc(
+        *(
+            (f"## {i}. {name.replace('_', ' ').title()}", body)
+            for i, (name, body) in enumerate(bodies.items(), start=1)
+            if body
+        )
+    )
 
 
 def test_sdd_grading() -> None:
     th = check_sdd.SddThresholds()
+    model = _fpp.load_module_model(WIDGET)
+
+    def tier(text, with_model=True, thresholds=th):
+        return check_sdd.grade_sdd(text, thresholds, model if with_model else None)["tier"]
 
     check("sdd: missing is bronze", check_sdd.grade_sdd(None, th) == {"tier": "bronze", "has_sdd": False})
 
     headings_only = "# Title\n\n## 1. Introduction\n\n## 2. Design\n"
-    check("sdd: headings-only is bronze", check_sdd.grade_sdd(headings_only, th)["tier"] == "bronze")
+    check("sdd: headings-only is bronze", tier(headings_only) == "bronze")
 
-    placeholders = _sdd_doc(4).replace(_SDD_PROSE, "TBD " + _SDD_PROSE)
-    graded = check_sdd.grade_sdd(placeholders, th)
-    check("sdd: placeholder sections are bronze", graded["tier"] == "bronze", graded["tier"])
-    check("sdd: placeholder hits counted", graded["placeholder_hits"] == 8, str(graded))
+    template = _sdd_doc(("## 1. Introduction", "TBD"), ("## 2. Design", "TODO: fill me"))
+    graded = check_sdd.grade_sdd(template, th)
+    check("sdd: placeholder-only template is bronze", graded["tier"] == "bronze", str(graded))
+    check("sdd: placeholder hits counted", graded["placeholder_hits"] == 2, str(graded))
 
-    graded = check_sdd.grade_sdd(_sdd_doc(1), th)
-    check("sdd: silver", graded["tier"] == "silver", str(graded))
-
-    graded = check_sdd.grade_sdd(_sdd_doc(4), th)
-    check("sdd: gold", graded["tier"] == "gold", str(graded))
-
-    port_table = "| Port | Kind |\n| --- | --- |\n| dataIn | sync input |\n"
-    graded = check_sdd.grade_sdd(_sdd_doc(4, port_table), th)
-    check("sdd: platinum without model", graded["tier"] == "platinum", str(graded))
-    check("sdd: table kinds detected", graded["table_kinds"] == ["ports"], str(graded))
-
-    model = _fpp.load_module_model(WIDGET)
-    graded = check_sdd.grade_sdd(_sdd_doc(4, port_table), th, model)
-    check("sdd: gold when tables miss declared kinds", graded["tier"] == "gold", str(graded))
-
-    all_tables = "\n".join(
-        f"| {kw[0].capitalize()} | Description |\n| --- | --- |\n| x | y |\n"
-        for kw in check_sdd.TABLE_KEYWORDS.values()
+    # Silver: has an introduction.  A short one is enough; no word count.
+    check("sdd: a short introduction is silver", tier(_sdd_doc(("## Introduction", "Works."))) == "silver")
+    check("sdd: an overview is an introduction", tier(_sdd_doc(("## 1. Overview", "Works."))) == "silver")
+    check("sdd: text under the title is an introduction", tier("# Svc::Widget\n\nWorks.\n\n## Notes\n\nx\n") == "silver")
+    check(
+        "sdd: an unfilled introduction heading is not replaced by title text",
+        tier("# Svc::Widget\n\nWorks.\n\n## Introduction\n\nTBD\n") == "bronze",
     )
-    graded = check_sdd.grade_sdd(_sdd_doc(4, all_tables), th, model)
-    check("sdd: platinum with model coverage", graded["tier"] == "platinum", str(graded))
+    check(
+        "sdd: long prose without an introduction stays bronze",
+        tier(_sdd_doc(("## Notes", " ".join([_SDD_TEXT] * 100)))) == "bronze",
+    )
+    check(
+        "sdd: ordinary words are not placeholders",
+        tier(_sdd_doc(("## Introduction", "A placeholder CRC; fill in the member. This needs to be done."))) == "silver",
+    )
+    check(
+        "sdd: an Overview inside Design is not the introduction",
+        tier("# X\n\n## Design\n\n### Overview\n\nhi\n", with_model=False) == "bronze",
+    )
+    check(
+        "sdd: a heading merely holding 'overview' does not replace the title text",
+        tier("# X\n\nReal intro text here.\n\n## Design Overview\n\nTODO\n", with_model=False) == "silver",
+    )
+    check("sdd: lower-case tbd is a placeholder", tier(_sdd_doc(("## Introduction", "tbd"))) == "bronze")
+    commented = "# Title\n\n## Introduction\n\n<!-- Describe the\ncomponent -->\n\n## Design\n\n<!-- x -->\n\n| | |\n|---|---|\n| | |\n"
+    check("sdd: a template of comments and empty tables is bronze", tier(commented) == "bronze")
 
-    strict = check_sdd.sdd_thresholds({"sdd": {"gold_sections": 6}})
-    check("sdd: config override", strict.gold_sections == 6 and strict.gold_words == 150)
-    graded = check_sdd.grade_sdd(_sdd_doc(4), strict)
-    check("sdd: override demotes gold to silver", graded["tier"] == "silver", str(graded))
+    # Gold: intro + design + port table; requirements and ground tables may be missing.
+    gold = _sdd_doc(("## 1. Introduction", _SDD_TEXT), ("## 2. Design", "### 2.1 Ports\n\n" + _PORT_TABLE))
+    graded = check_sdd.grade_sdd(gold, th, model)
+    check("sdd: intro, design and port table is gold", graded["tier"] == "gold", str(graded))
+    check("sdd: table kinds detected", graded["table_kinds"] == ["ports"], str(graded))
+    check(
+        "sdd: missing lists what platinum lacks",
+        "requirements table" in graded["missing"] and "idiosyncrasies table" in graded["missing"],
+        str(graded),
+    )
+    check("sdd: no intro is bronze", tier(_sdd_doc(("## Design", "### Ports\n\n" + _PORT_TABLE))) == "bronze")
+    check(
+        "sdd: the title is not the design section",
+        tier("# Widget Software Design Document\n\n## Overview\n\nhi\n", with_model=False) == "silver",
+    )
+    check(
+        "sdd: a filled Design Notes does not mask an unwritten Design",
+        tier(_sdd_doc(("## Overview", "hi"), ("## Design", "TODO"), ("## Design Notes", "text")), with_model=False)
+        == "silver",
+    )
+    for header in ("| OS | Support |", "| Requirement | Supports |", "| Architecture | Reported |"):
+        doc = _sdd_doc(("## Overview", "hi"), ("## Design", header + "\n| --- | --- |\n| a | b |"))
+        check(f"sdd: {header} is not a port table", tier(doc) == "silver")
+    short_divider = gold.replace("| --- | --- |", "|:-:|--|")
+    check("sdd: short table dividers are tables", tier(short_divider) == "gold")
+    inline_fence = gold.replace(_SDD_TEXT, "```inline```")
+    check("sdd: a one-line code span does not open a fence", tier(inline_fence) == "gold")
+
+    def ports_of(fpp: str) -> bool:
+        parsed = _fpp.FppModel()
+        _fpp.parse_fpp_text(fpp, parsed)
+        return parsed.component_has_ports
+
+    check("fpp: interface ports are not component ports", not ports_of("interface I { sync input port a: P }"))
+    check("fpp: component port", ports_of("passive component C { output port a: P }"))
+    check("fpp: imported interface declares ports", ports_of("passive component C {\n import Time\n}"))
+    check("fpp: component without ports", not ports_of("passive component C { event E() severity activity low }"))
+    page = check_sdd.render_page("Os", graded, ref="r", commit="c", generated_at="t", subdirectory="docs/sdd")
+    check("sdd page: link depth follows the subdirectory", 'href="../../../grades.html#sdd-gold"' in page)
+    check(
+        "sdd: design filled only by a subsection counts",
+        tier(_sdd_doc(("## Overview", _SDD_TEXT), ("## Design", "### Ports\n\n" + _PORT_TABLE))) == "gold",
+    )
+    check(
+        "sdd: placeholder inside design is silver",
+        tier(gold.replace("### 2.1 Ports", "### 2.0 State\n\nTBD\n\n### 2.1 Ports")) == "silver",
+    )
+    no_ports = _sdd_doc(("## 1. Introduction", _SDD_TEXT), ("## 2. Design", _SDD_TEXT))
+    check("sdd: declared ports without a port table is silver", tier(no_ports) == "silver")
+    check("sdd: no port table needed without a model", tier(no_ports, with_model=False) == "gold")
+    check(
+        "sdd: a table inside a code fence is not a table",
+        tier(no_ports.replace("## 2. Design\n\n" + _SDD_TEXT, "## 2. Design\n\n```\n" + _PORT_TABLE + "\n```")) == "silver",
+    )
+
+    # Platinum: all sections, all tables, idiosyncrasies table even when empty.
+    graded = check_sdd.grade_sdd(_full_sdd(), th, model)
+    check("sdd: complete document is platinum", graded["tier"] == "platinum" and graded["missing"] == [], str(graded))
+    for name in ("requirements", "ground_interface", "example_uses", "idiosyncrasies", "tests"):
+        check(f"sdd: no {name} section is gold", tier(_full_sdd(**{name: ""})) == "gold")
+    check("sdd: requirements without a table is gold", tier(_full_sdd(requirements=_SDD_TEXT)) == "gold")
+    check("sdd: idiosyncrasies without a table is gold", tier(_full_sdd(idiosyncrasies="None.")) == "gold")
+    check(
+        "sdd: a declared kind without its table is gold",
+        tier(_full_sdd(ground_interface="### Commands\n\n| Name | Description |\n| --- | --- |\n| x | y |")) == "gold",
+    )
+
+    custom = check_sdd.sdd_thresholds({"sdd": {"sections": ["Introduction", "Design", "Change Log"]}})
+    check("sdd: config sections", custom.sections == ("introduction", "design", "change log"))
+    check("sdd: configured section required for platinum", tier(_full_sdd(), thresholds=custom) == "gold")
+    check(
+        "sdd: bad or retired config keeps the default",
+        check_sdd.sdd_thresholds({"sdd": {"sections": "all", "gold_words": 9}}) == th,
+    )
 
 
 def test_doxygen_mapping() -> None:
@@ -571,7 +726,11 @@ def test_run_checks_and_catalog() -> None:
                 {
                     "tool": {"version": "9.9"},
                     "summary": {"YES": 3, "NO": 1},
-                    "items": [],
+                    "items": [
+                        {"id": "1.1", "status": "YES", "notes": []},
+                        {"id": "4.5", "status": "NO", "notes": ["U5 fail"]},
+                        {"id": "5.4", "status": "YES", "kind": "review", "notes": ["STALE: sources changed; re-review."]},
+                    ],
                     "checks": {
                         "U1": {"id": "U1", "category": "unit-testing", "status": "pass"},
                         "ZZ": {"id": "ZZ", "category": "not-a-category", "status": "pass"},
@@ -591,8 +750,18 @@ def test_run_checks_and_catalog() -> None:
         )
         check(
             "run_checks: tool row counts recorded",
-            published["checklist"] == {"rows": {"YES": 3, "NO": 1}, "tool_version": "9.9"},
+            published["checklist"]
+            == {
+                "rows": {"YES": 3, "NO": 1},
+                "tool_version": "9.9",
+                "items": [
+                    {"id": "1.1", "status": "YES", "stale": False, "kind": ""},
+                    {"id": "4.5", "status": "NO", "stale": False, "kind": ""},
+                    {"id": "5.4", "status": "YES", "stale": True, "kind": "review"},
+                ],
+            },
         )
+        check("run_checks: badge graded from the checklist rows", checks_summary_tier(published) == "silver")
         check(
             "run_checks: checklist published",
             (dest / "Svc" / "Widget" / "checklist" / "checklist.md").is_file()
@@ -673,10 +842,10 @@ def test_run_checks_and_catalog() -> None:
         cat = json.loads((dest / "catalog.json").read_text())
         entry = cat["modules"][0]
         check("catalog: checks entry", entry["checks"] is not None)
-        check("catalog: checks tier", entry["tiers"]["checks"] == "bronze", entry["tiers"]["checks"])
+        check("catalog: checks tier", entry["tiers"]["checks"] == "silver", entry["tiers"]["checks"])
         check("catalog: sdd entry", entry["sdd"] is not None and entry["sdd"]["has_sdd"])
         check("catalog: sdd tier", entry["tiers"]["sdd"] == sdd_summary["tier"], entry["tiers"]["sdd"])
-        check("catalog: overall includes sdd", entry["tiers"]["overall"] == "bronze")
+        check("catalog: overall is the lowest tier", entry["tiers"]["overall"] == "bronze", str(entry["tiers"]))
         module_page = (dest / "Svc" / "Widget" / "index.html").read_text()
         check("catalog: module page Checklist row", "<td>Checklist</td>" in module_page)
         check(
@@ -705,7 +874,7 @@ def main() -> int:
         test_static_analysis_check,
         test_unit_testing_checks,
         test_build_level_checks_offline,
-        test_checks_tier,
+        test_checklist_tier,
         test_sdd_grading,
         test_doxygen_mapping,
         test_run_checks_and_catalog,

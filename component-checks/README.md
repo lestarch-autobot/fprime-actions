@@ -89,8 +89,47 @@ D1-D5, I1, I3, U3) for every module discovered by
 `coverage-common/scripts/discover.py`, writes
 `<module>/checks/summary.json` + `<module>/checks/index.html` to the
 baseline branch, and regenerates `index.html`/`catalog.json` so every module
-row gains a **Checks** badge (platinum: all pass; gold >= 90% pass;
-silver >= 80%; bronze below).
+row gains a **Checklist** badge.
+
+## Grades
+
+A module's grade is the lowest of its category grades. The generated
+`grades.html` appendix page holds this table; every badge on the pages
+links to its cell. `-` means nothing is required.
+
+| Category | Bronze | Silver | Gold | Platinum |
+|---|---|---|---|---|
+| Build and CI | Builds, passes CI | Builds, passes CI | Builds, passes CI | Builds, passes CI |
+| Unit test coverage | - | UT coverage >= 80% | UT coverage >= 90% | UT coverage >= 95% |
+| SDD (`docs/sdd.md`) | - | Has an introduction | Introduction, design section, port table | All sections, all tables |
+| Static analysis | - | - | No high severity findings | No findings |
+| Checklist | - | - | No NO nor UNCHECKED in critical rows | No NO nor UNCHECKED rows; runs on hardware |
+| Integration tests (not graded yet) | - | - | Has integration tests | All pass |
+| Integration test coverage (not graded yet) | - | - | - | High coverage |
+
+* **Ungraded** sits below bronze: "CI passes" (5.5) is answered NO.
+* **Coverage** is line coverage; cut-offs come from `coverage.tiers` in the
+  config file.
+* **Checklist** is graded from the rows of the filled checklist
+  (`checklist: true`). The critical rows are requirements (section 1),
+  design (2), unit testing (4, which holds the leak check), "builds into a
+  deployment" (5.2) and "CI passes" (5.5). Platinum needs the hardware run
+  (5.3) answered YES, or N/A by a recorded human decision, and no row in
+  review or stale; N/A otherwise never counts against a tier. A module with no filled checklist is capped
+  at silver.
+* **SDD** is graded from structure, never from word counts. A section is
+  filled when it or a subsection holds any content (text, a table, a
+  diagram) and no TBD/TODO marker; HTML comments are not content. The
+  introduction is the section headed "Introduction" or "Overview", or else
+  the text directly under the document title. The port table is required
+  when the component declares ports. Platinum requires the sections
+  `Introduction`, `Requirements`, `Design`, `Ground Interface`,
+  `Example Uses`, `Idiosyncrasies` and `Tests` (override with
+  `sdd.sections` in the config file), a requirements table, a table for
+  each interface kind the model declares, and an idiosyncrasies table,
+  which may be empty.
+* **Integration tests and their coverage** are published and shown, but do
+  not affect any grade.
 
 Results from the build-level checks (D6, I2, I4, U1, U4, U5, C1), run as
 earlier workflow steps with `--json-output`, can be merged in via the
@@ -111,7 +150,7 @@ permissions:
 | `baseline-branch-prefix` | `coverage`                     | Prefix applied to `<ref-name>` to form the baseline branch.    |
 | `checks-subdirectory`    | `checks`                       | Subdirectory under each module holding check results.          |
 | `extra-results`          | `""`                           | Newline-separated JSON-Lines result files to merge.            |
-| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge cut-offs are fixed: platinum all pass, gold >= 90%, silver >= 80%). |
+| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds and SDD sections; see Grades above). |
 
 ## Outputs
 

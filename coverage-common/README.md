@@ -84,11 +84,14 @@ test fixtures.
   `coverage-check`).
 * `mirror.py` &mdash; copies coverage outputs into the baseline worktree,
   writes placeholder pages, invokes `catalog.py` (used by `coverage-update`).
-* `catalog.py` &mdash; produces `catalog.json` (schema v4) + folder-tree
-  `index.html`. Renders UT/INT coverage, CodeQL, and Checks columns; per-module
+* `catalog.py` &mdash; produces `catalog.json` (schema v7), the folder-tree
+  `index.html` and the `grades.html` appendix describing every grade, which
+  each badge links to. Renders UT/INT coverage (INT is shown, not graded),
+  static analysis, and Checklist columns; per-module
   `checks/summary.json` files (published by `component-checks`, discovered via
   `--checks-subdirectory`, default `checks`) add a `checks` entry and a
-  `tiers.checks` tier to each module's `catalog.json` record.
+  `tiers.checks` tier to each module's `catalog.json` record (silver when
+  no filled checklist is published).
 * `_summary.py` &mdash; shared gcovr `--json-summary` reader.
 
 ## Tests

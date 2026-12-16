@@ -13,6 +13,8 @@ Outputs (written to ``--dest``):
     * ``index.html``   -- self-contained checklist landing page: one row per
       module with a link + tier badge (platinum/gold/silver/bronze) per
       artifact type.
+    * ``grades.html``  -- appendix describing what every grade requires in
+      each category; every badge links to its entry there.
     * ``<mod>/index.html`` -- per-module roll-up page linking each published
       artifact subtree (coverage, int-coverage, codeql) with its badge.
       Skipped when the coverage subdirectory is flattened (""), where the
@@ -42,9 +44,21 @@ from urllib.parse import quote
 
 from _config import coverage_thresholds, load_config
 from _summary import Summary, Totals, load_summary
-from _tiers import SEVERITY_ORDER, TIERS, CoverageThresholds, checks_tier, codeql_tier, coverage_tier
+from _tiers import (
+    CHECKLIST_NOTE,
+    CRITICAL_ROWS,
+    GRADE_ORDER,
+    GRADE_SUMMARIES,
+    SEVERITY_ORDER,
+    TIERS,
+    CoverageThresholds,
+    checks_summary_tier,
+    codeql_tier,
+    coverage_tier,
+    grade_table,
+)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 CSS = """\
 * { box-sizing: border-box; }
@@ -64,7 +78,7 @@ h1 { margin: 0 0 0.25rem 0; font-size: 1.4rem; }
 details { border: 1px solid #d0d7de; border-radius: 6px; margin-bottom: 0.5rem; background: #ffffff; }
 details > summary {
   cursor: pointer; padding: 0.5rem 0.75rem; font-weight: 600;
-  display: grid; grid-template-columns: 1fr 11rem 11rem 11rem 11rem; gap: 0.5rem;
+  display: grid; grid-template-columns: 1rem 1fr 11rem 11rem 11rem 11rem; gap: 0.5rem;
   align-items: baseline; list-style: none;
 }
 details > summary::-webkit-details-marker { display: none; }
@@ -87,6 +101,9 @@ table a:hover { text-decoration: underline; }
 .badge-gold     { background: #fff3c4; color: #7d5a00; border-color: #d4af37; }
 .badge-silver   { background: #f0f0f0; color: #57606a; border-color: #c0c0c0; }
 .badge-bronze   { background: #f5e0d1; color: #8a4412; border-color: #cd7f32; }
+.badge-ungraded { background: #ffebe9; color: #a40e26; border-color: #cf222e; }
+a.badge, a.badge:hover { text-decoration: none; }
+a.badge:hover { filter: brightness(0.94); }
 .no-ut, .no-cov { color: #6e7781; font-style: italic; font-size: 0.85rem; }
 .section-title { margin: 1.25rem 0 0.5rem 0; font-size: 1.05rem; }
 .welcome { color: #1f2328; font-size: 0.95rem; margin-bottom: 1rem; max-width: 60rem; }
@@ -116,34 +133,108 @@ table tr:hover { background: #f6f8fa; }
 .badge-gold     { background: #fff3c4; color: #7d5a00; border-color: #d4af37; }
 .badge-silver   { background: #f0f0f0; color: #57606a; border-color: #c0c0c0; }
 .badge-bronze   { background: #f5e0d1; color: #8a4412; border-color: #cd7f32; }
+.badge-ungraded { background: #ffebe9; color: #a40e26; border-color: #cf222e; }
+a.badge, a.badge:hover { text-decoration: none; }
+a.badge:hover { filter: brightness(0.94); }
 .no-cov { color: #6e7781; font-style: italic; font-size: 0.85rem; }
 .welcome { color: #1f2328; font-size: 0.95rem; margin-bottom: 1rem; max-width: 60rem; }
 """
 
-WELCOME_HTML = (
-    "These pages grade every F\u00b4 module against the project's quality "
-    "criteria. Each module is scored per artifact \u2014 unit test coverage, "
-    "integration test coverage, static analysis findings, and the component "
-    "development checklist \u2014 on a tier scale of "
-    '<span class="badge badge-platinum">Platinum</span> (best), '
-    '<span class="badge badge-gold">Gold</span>, '
-    '<span class="badge badge-silver">Silver</span>, and '
-    '<span class="badge badge-bronze">Bronze</span>. '
-    "Click a module for its detail page, or a cell for the underlying "
-    "report. Pages are regenerated automatically from the latest published "
-    "CI results for the ref shown above."
-)
+GRADES_PAGE = "grades.html"
 
 TIER_LABELS = {
     "platinum": "Platinum",
     "gold": "Gold",
     "silver": "Silver",
     "bronze": "Bronze",
+    "ungraded": "Ungraded",
 }
 
 
-def badge_html(tier: str) -> str:
-    return f'<span class="badge badge-{tier}">{TIER_LABELS[tier]}</span>'
+def badge_html(tier: str, category: str = "", root: str = "") -> str:
+    """A tier badge linking to its description on the grades appendix page.
+
+    ``category`` is a row key of ``_tiers.grade_table`` ("" for an overall
+    grade); ``root`` is the relative path from the page to the baseline root.
+    """
+    anchor = f"{category}-{tier}" if category and tier in GRADE_ORDER else tier
+    return (
+        f'<a class="badge badge-{tier}" href="{html.escape(root)}{GRADES_PAGE}#{anchor}" '
+        f'title="What {TIER_LABELS[tier]} means">{TIER_LABELS[tier]}</a>'
+    )
+
+
+def welcome_html() -> str:
+    return (
+        "These pages grade every F\u00b4 module against the project's quality "
+        "criteria. Each module is scored per artifact \u2014 unit test coverage, "
+        "static analysis findings, the component development checklist, and "
+        "the software description document \u2014 on a tier scale of "
+        f"{badge_html('platinum')} (best), {badge_html('gold')}, "
+        f"{badge_html('silver')}, and {badge_html('bronze')}; a module's grade "
+        "is its lowest artifact tier. Click a badge for "
+        f'<a href="{GRADES_PAGE}">what each grade requires</a>, a module for '
+        "its detail page, or a cell for the underlying report. Pages are "
+        "regenerated automatically from the latest published CI results for "
+        "the ref shown above."
+    )
+
+
+GRADES_CSS = (
+    MODULE_CSS
+    + """\
+table { min-width: 0; width: 100%; max-width: 80rem; }
+table td, table th { vertical-align: top; }
+td:target, tr:target > td, th:target { background: #ddf4ff; }
+.disabled { color: #6e7781; }
+table.narrow { width: auto; min-width: 20rem; }
+.welcome { margin-top: 0.75rem; }
+h2 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem 0; }
+"""
+)
+
+
+def render_grades_html(*, ref: str, ref_type: str, commit: str, generated_at: str, thresholds: CoverageThresholds) -> str:
+    """Render the appendix page describing every grade; badges link into it."""
+    tier_rows = "".join(
+        f'<tr id="{tier}"><td>{badge_html(tier)}</td><td>{html.escape(GRADE_SUMMARIES[tier])}</td></tr>'
+        for tier in (*reversed(GRADE_ORDER), "ungraded")
+    )
+    head = "".join(f"<th>{TIER_LABELS[tier]}</th>" for tier in GRADE_ORDER)
+    category_rows = []
+    for key, title, enabled, bars in grade_table(thresholds):
+        note = "" if enabled else ' <span class="no-cov">(not graded yet)</span>'
+        cells = "".join(
+            f'<td id="{key}-{tier}">{html.escape(bars[tier])}</td>' for tier in GRADE_ORDER
+        )
+        css = "" if enabled else ' class="disabled"'
+        category_rows.append(f'<tr id="{key}"{css}><td>{html.escape(title)}{note}</td>{cells}</tr>')
+    critical_rows = "".join(
+        f"<tr><td>{html.escape(row)}</td><td>{html.escape(what)}</td></tr>" for row, what in CRITICAL_ROWS
+    )
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        f"<title>Grades \u2014 {html.escape(ref)}</title>"
+        f"<style>{GRADES_CSS}</style></head><body>"
+        "<h1>Appendix: what each grade means</h1>"
+        f'<div class="meta"><a href="index.html">\u2190 all modules</a> &middot; '
+        f"{html.escape(ref_type)} <code>{html.escape(ref)}</code> "
+        f"@ <code>{html.escape(commit[:12])}</code> &middot; generated {html.escape(generated_at)}</div>"
+        '<div class="welcome">A module\u2019s grade is the lowest of its category grades. '
+        "Categories marked \u201cnot graded yet\u201d do not affect it.</div>"
+        "<h2>Grades</h2>"
+        "<table><thead><tr><th>Grade</th><th>Meaning</th></tr></thead>"
+        f"<tbody>{tier_rows}</tbody></table>"
+        "<h2>Bars by category</h2>"
+        f"<table><thead><tr><th>Category</th>{head}</tr></thead>"
+        f"<tbody>{''.join(category_rows)}</tbody></table>"
+        '<h2 id="critical-rows">Critical checklist rows</h2>'
+        '<table class="narrow"><thead><tr><th>Row</th><th>Checks</th></tr></thead>'
+        f"<tbody>{critical_rows}</tbody></table>"
+        f'<div class="welcome">{html.escape(CHECKLIST_NOTE)}</div>'
+        "</body></html>\n"
+    )
 
 
 def load_codeql_summary(path: Path) -> Optional[dict]:
@@ -167,7 +258,7 @@ def load_sdd_summary(path: Path) -> Optional[dict]:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(doc, dict) or doc.get("artifact") != "sdd" or doc.get("tier") not in TIERS:
+    if not isinstance(doc, dict) or doc.get("artifact") != "sdd" or doc.get("tier") not in GRADE_ORDER:
         return None
     return doc
 
@@ -280,26 +371,27 @@ class ModuleEntry:
         return aggregate_codeql(self.codeql_checks.values())
 
     def rollup_tier(self, thresholds: CoverageThresholds) -> str:
-        """Worst (minimum) tier across every artifact with published data.
+        """Worst (minimum) tier across the graded categories.
 
-        Artifacts without data are excluded, except the SDD, which always
-        participates: a missing SDD counts as bronze.
+        Static analysis participates when published.  Unit test coverage,
+        the SDD and the checklist always participate: no coverage and no
+        SDD are bronze, and a module without a filled checklist cannot pass
+        silver.
+        Integration test coverage is not graded.
         """
-        tiers: list[str] = []
-        if self.ut_summary is not None:
-            tiers.append(coverage_tier(self.ut_summary.line.percent, self.has_coverage, thresholds))
-        if self.int_summary is not None:
-            tiers.append(coverage_tier(self.int_summary.line.percent, self.has_int_coverage, thresholds))
+        line_pct = self.ut_summary.line.percent if self.has_coverage else 0.0
+        tiers = [coverage_tier(line_pct, self.has_coverage, thresholds)]
         agg = self.codeql_summary
         if agg is not None:
             tiers.append(codeql_tier(agg.get("worst")))
-        if self.checks_summary is not None:
-            tiers.append(checks_tier(
-                int(self.checks_summary.get("passed", 0) or 0),
-                int(self.checks_summary.get("failed", 0) or 0),
-            ))
+        tiers.append(self.checks_tier)
         tiers.append(self.sdd_tier)
         return TIERS[max(TIERS.index(t) for t in tiers)]
+
+    @property
+    def checks_tier(self) -> str:
+        """Checklist tier; silver when no filled checklist has been published."""
+        return checks_summary_tier(self.checks_summary)
 
     @property
     def sdd_tier(self) -> str:
@@ -351,14 +443,8 @@ class Group:
         present = False
         worst_idx = None
         for m in self.modules:
-            if m.checks_summary is None:
-                continue
             present = True
-            tier = checks_tier(
-                int(m.checks_summary.get("passed", 0) or 0),
-                int(m.checks_summary.get("failed", 0) or 0),
-            )
-            idx = TIERS.index(tier)
+            idx = TIERS.index(m.checks_tier)
             if worst_idx is None or idx > worst_idx:
                 worst_idx = idx
         return present, (TIERS[worst_idx] if worst_idx is not None else None)
@@ -385,23 +471,27 @@ def _coverage_cell(
     thresholds: CoverageThresholds,
     *,
     missing_note: str,
+    root: str = "",
 ) -> str:
     if not has_coverage:
         tier = coverage_tier(0.0, False, thresholds)
-        return f'{badge_html(tier)} <span class="no-cov">{html.escape(missing_note)}</span>'
+        return f'{badge_html(tier, "ut", root)} <span class="no-cov">{html.escape(missing_note)}</span>'
     tier = coverage_tier(summary.line.percent, True, thresholds)
     return (
-        f'{badge_html(tier)} '
+        f'{badge_html(tier, "ut", root)} '
         f'<a href="{html.escape(report)}">{summary.line.percent:.2f}%</a>'
     )
 
 
-def _int_cell(entry: ModuleEntry, thresholds: CoverageThresholds) -> str:
-    if entry.int_summary is None:
+def _int_cell(summary: Optional[Summary], has_coverage: bool, report: str, root: str = "") -> str:
+    """Integration coverage: shown, linked to its (disabled) bar, never graded."""
+    if summary is None:
         return '<span class="no-cov">&mdash;</span>'
-    return _coverage_cell(
-        entry.int_summary, entry.has_int_coverage, entry.int_report, thresholds,
-        missing_note="no coverage",
+    if not has_coverage:
+        return '<span class="no-cov">no coverage</span>'
+    return (
+        f'<a href="{html.escape(report)}">{summary.line.percent:.2f}%</a> '
+        f'<a class="no-cov" href="{html.escape(root)}{GRADES_PAGE}#int">not graded</a>'
     )
 
 
@@ -418,19 +508,35 @@ def _codeql_cell(entry: ModuleEntry) -> str:
         if len(published) == 1 or entry.module_report is None
         else entry.module_report
     )
-    return f'{badge_html(tier)} <a href="{html.escape(href)}">{label}</a>'
+    return f'{badge_html(tier, "static")} <a href="{html.escape(href)}">{label}</a>'
+
+
+def _count(value) -> int:
+    """A published count as an int; anything malformed reads as 0."""
+    try:
+        return max(int(value or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _checks_label(summary: dict) -> str:
+    """Row counts of the filled checklist, or the check counts without one."""
+    checklist = summary.get("checklist")
+    rows = checklist.get("rows") if isinstance(checklist, dict) else None
+    if isinstance(rows, dict) and checklist.get("items"):
+        counted = [(name, _count(rows.get(name))) for name in ("YES", "NO", "UNCHECKED", "REVIEW")]
+        return ", ".join(f"{count} {name}" for name, count in counted if count or name == "YES")
+    passed = _count(summary.get("passed"))
+    failed = _count(summary.get("failed"))
+    skipped = _count(summary.get("skipped"))
+    return f"no checklist; checks {passed}/{passed + failed + skipped}"
 
 
 def _checks_cell(entry: ModuleEntry) -> str:
-    summary = entry.checks_summary
-    if summary is None:
-        return '<span class="no-cov">&mdash;</span>'
-    passed = int(summary.get("passed", 0) or 0)
-    failed = int(summary.get("failed", 0) or 0)
-    skipped = int(summary.get("skipped", 0) or 0)
-    tier = checks_tier(passed, failed)
-    label = f"{passed}/{passed + failed + skipped} - {skipped} skipped"
-    return f'{badge_html(tier)} <a href="{html.escape(entry.checks_report)}">{label}</a>'
+    badge = badge_html(entry.checks_tier, "checklist")
+    if entry.checks_summary is None:
+        return f'{badge} <span class="no-cov">no checklist</span>'
+    return f'{badge} <a href="{html.escape(entry.checks_report)}">{_checks_label(entry.checks_summary)}</a>'
 
 
 def _render_group_header(group: Group, thresholds: CoverageThresholds) -> str:
@@ -439,14 +545,14 @@ def _render_group_header(group: Group, thresholds: CoverageThresholds) -> str:
     label_esc = html.escape(group.name + "/")
     if has_coverage:
         ut_tier = coverage_tier(rollup.line.percent, True, thresholds)
-        ut_html = f"{badge_html(ut_tier)} {rollup.line.percent:.2f}%"
+        ut_html = f"{badge_html(ut_tier, 'ut')} {rollup.line.percent:.2f}%"
     else:
-        ut_html = f'{badge_html("bronze")} <span class="no-cov">&mdash;</span>'
+        ut_html = f'{badge_html("bronze", "ut")} <span class="no-cov">&mdash;</span>'
     int_html = '<span class="no-cov">&mdash;</span>'
     present, worst = group.codeql_worst()
-    codeql_html = badge_html(codeql_tier(worst)) if present else '<span class="no-cov">&mdash;</span>'
+    codeql_html = badge_html(codeql_tier(worst), "static") if present else '<span class="no-cov">&mdash;</span>'
     checks_present, checks_worst = group.checks_worst()
-    checks_html = badge_html(checks_worst) if checks_present and checks_worst else '<span class="no-cov">&mdash;</span>'
+    checks_html = badge_html(checks_worst, "checklist") if checks_present and checks_worst else '<span class="no-cov">&mdash;</span>'
     return (
         f"<span>{label_esc}</span><span>{ut_html}</span><span>{int_html}</span>"
         f"<span>{codeql_html}</span><span>{checks_html}</span>"
@@ -470,7 +576,7 @@ def _render_group(group: Group, thresholds: CoverageThresholds) -> str:
             f'<td><a href="{html.escape(mod.module_report or mod.ut_report)}">{path_esc}</a> '
             f'{badge_html(mod.rollup_tier(thresholds))}</td>'
             f'<td class="cell">{ut_html}</td>'
-            f'<td class="cell">{_int_cell(mod, thresholds)}</td>'
+            f'<td class="cell">{_int_cell(mod.int_summary, mod.has_int_coverage, mod.int_report)}</td>'
             f'<td class="cell">{_codeql_cell(mod)}</td>'
             f'<td class="cell">{_checks_cell(mod)}</td>'
             f"</tr>"
@@ -479,7 +585,7 @@ def _render_group(group: Group, thresholds: CoverageThresholds) -> str:
     return (
         f"<details{open_attr}><summary>{header}</summary>"
         f'<table><thead><tr><th>Module</th><th class="cell">UT Coverage</th>'
-        f'<th class="cell">Int Coverage</th><th class="cell">CodeQL</th>'
+        f'<th class="cell">Int Coverage</th><th class="cell">Static Analysis</th>'
         f'<th class="cell">Checklist</th></tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table>"
         f"</details>"
@@ -506,6 +612,7 @@ def render_module_index_html(
     wherever the baseline branch is hosted.
     """
     rollup = entry.rollup_tier(thresholds)
+    root = "../" * (entry.path.count("/") + 1)
     welcome = (
         f"This page summarizes the quality grades for the "
         f"<code>{html.escape(entry.path)}</code> module of F\u00b4: test "
@@ -513,7 +620,9 @@ def render_module_index_html(
         "checklist results, and the software description document, each "
         "graded on a Platinum/Gold/Silver/Bronze "
         "tier scale. The overall badge above is the minimum tier across all "
-        "graded artifacts. Follow a row's link for the underlying report."
+        "graded artifacts. Click a badge for "
+        f'<a href="{root}{GRADES_PAGE}">what each grade requires</a>, or '
+        "follow a row's link for the underlying report."
     )
 
     rows: list[str] = []
@@ -521,21 +630,17 @@ def render_module_index_html(
     missing_note = "no UT" if not entry.has_ut else "no coverage"
     ut_html = _coverage_cell(
         entry.ut_summary, entry.has_coverage, f"{coverage_subdir}/index.html",
-        thresholds, missing_note=missing_note,
+        thresholds, missing_note=missing_note, root=root,
     )
     rows.append(f"<tr><td>Unit Test Coverage</td><td>{ut_html}</td></tr>")
 
     if entry.int_summary is not None:
-        int_html = _coverage_cell(
-            entry.int_summary, entry.has_int_coverage, f"{int_subdir}/index.html",
-            thresholds, missing_note="no coverage",
+        int_html = _int_cell(
+            entry.int_summary, entry.has_int_coverage, f"{int_subdir}/index.html", root
         )
         # Also link the module's record in the full-system integration report
         # (scroll-to-text fragment highlights the module's files where supported).
-        full_href = (
-            "../" * (entry.path.count("/") + 1)
-            + f"{int_subdir}/coverage-all.html#:~:text={quote(entry.path)}"
-        )
+        full_href = f"{root}{int_subdir}/coverage-all.html#:~:text={quote(entry.path)}"
         int_html += f' &middot; <a href="{html.escape(full_href)}">full-system report</a>'
     else:
         int_html = '<span class="no-cov">no data</span>'
@@ -551,39 +656,33 @@ def render_module_index_html(
             if dismissed:
                 label += f" ({dismissed} dismissed)"
             codeql_html = (
-                f'{badge_html(tier)} <a href="{html.escape(subdir)}/index.html">{label}</a>'
+                f'{badge_html(tier, "static", root)} <a href="{html.escape(subdir)}/index.html">{label}</a>'
             )
         else:
             codeql_html = '<span class="no-cov">no data</span>'
         rows.append(f"<tr><td>{row_label}</td><td>{codeql_html}</td></tr>")
 
+    checks_badge = badge_html(entry.checks_tier, "checklist", root)
     if entry.checks_summary is not None:
-        passed = int(entry.checks_summary.get("passed", 0) or 0)
-        failed = int(entry.checks_summary.get("failed", 0) or 0)
-        skipped = int(entry.checks_summary.get("skipped", 0) or 0)
-        tier = checks_tier(passed, failed)
-        label = (
-            f"{passed} passed / {skipped} skipped / {failed} failed / "
-            f"{passed + failed + skipped} total"
-        )
         checks_html = (
-            f'{badge_html(tier)} <a href="{html.escape(checks_subdir)}/index.html">{label}</a>'
+            f'{checks_badge} <a href="{html.escape(checks_subdir)}/index.html">'
+            f"{_checks_label(entry.checks_summary)}</a>"
         )
     else:
-        checks_html = '<span class="no-cov">no data</span>'
+        checks_html = f'{checks_badge} <span class="no-cov">no checklist</span>'
     rows.append(f"<tr><td>Checklist</td><td>{checks_html}</td></tr>")
 
     if entry.sdd_summary is not None:
         label = "grade" if entry.sdd_summary.get("has_sdd") else "missing"
         sdd_html = (
-            f'{badge_html(entry.sdd_tier)} '
+            f'{badge_html(entry.sdd_tier, "sdd", root)} '
             f'<a href="{html.escape(sdd_subdir)}/index.html">{label}</a>'
         )
         rendered = entry.sdd_summary.get("rendered_url")
         if rendered:
             sdd_html += f' &middot; <a href="{html.escape(str(rendered))}">rendered view</a>'
     else:
-        sdd_html = f'{badge_html("bronze")} <span class="no-cov">no data</span>'
+        sdd_html = f'{badge_html("bronze", "sdd", root)} <span class="no-cov">no data</span>'
     rows.append(f"<tr><td>Software Description Document</td><td>{sdd_html}</td></tr>")
 
     doxygen = (entry.sdd_summary or {}).get("doxygen") or []
@@ -596,14 +695,13 @@ def render_module_index_html(
         if links:
             rows.append(f"<tr><td>API Documentation (Doxygen)</td><td>{links}</td></tr>")
 
-    depth = entry.path.count("/") + 1
-    checklist_href = "../" * depth + "index.html"
+    checklist_href = root + "index.html"
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         f"<title>{html.escape(entry.path)} \u2014 {html.escape(ref)}</title>"
         f"<style>{MODULE_CSS}</style></head><body>"
-        f"<h1><code>{html.escape(entry.path)}</code> {badge_html(rollup)}</h1>"
+        f"<h1><code>{html.escape(entry.path)}</code> {badge_html(rollup, root=root)}</h1>"
         f'<div class="meta"><a href="{checklist_href}">\u2190 all modules</a> &middot; '
         f"{html.escape(ref_type)} <code>{html.escape(ref)}</code> "
         f"@ <code>{html.escape(commit[:12])}</code> &middot; generated {html.escape(generated_at)}</div>"
@@ -636,18 +734,18 @@ def render_index_html(
     if overall is not None and overall.line.total > 0:
         tier = coverage_tier(overall.line.percent, True, thresholds)
         parts.append(
-            f"<strong>UT coverage:</strong> {badge_html(tier)} "
+            f"<strong>UT coverage:</strong> {badge_html(tier, 'ut')} "
             f'<a href="{html.escape(overall_report)}">{overall.line.percent:.2f}% line</a> '
             f"({overall.function.percent:.2f}% function, {overall.branch.percent:.2f}% branch)"
         )
     else:
         parts.append('<strong>UT coverage:</strong> <span class="no-cov">no data</span>')
     if overall_int is not None and overall_int.line.total > 0:
-        int_tier = coverage_tier(overall_int.line.percent, True, thresholds)
         parts.append(
-            f"<strong>Int coverage:</strong> {badge_html(int_tier)} "
+            f"<strong>Int coverage:</strong> "
             f'<a href="{html.escape(overall_int_report)}">{overall_int.line.percent:.2f}% line</a> '
-            f"({overall_int.function.percent:.2f}% function, {overall_int.branch.percent:.2f}% branch)"
+            f"({overall_int.function.percent:.2f}% function, {overall_int.branch.percent:.2f}% branch) "
+            f'<a class="no-cov" href="{GRADES_PAGE}#int">not graded</a>'
         )
     else:
         parts.append('<strong>Int coverage:</strong> <span class="no-cov">no data</span>')
@@ -658,7 +756,7 @@ def render_index_html(
             tier = codeql_tier(check_summary.get("worst"))
             label = "clean" if count == 0 else f"{count} finding{'s' if count != 1 else ''}"
             parts.append(
-                f"<strong>{name}:</strong> {badge_html(tier)} "
+                f"<strong>{name}:</strong> {badge_html(tier, 'static')} "
                 f'<a href="{html.escape(check_subdir)}/index.html">{label}</a>'
             )
         else:
@@ -675,7 +773,7 @@ def render_index_html(
         f"<h1>F\u00b4 Component Quality</h1>"
         f'<div class="meta">{html.escape(ref_type)} <code>{html.escape(ref)}</code> '
         f"@ <code>{html.escape(commit[:12])}</code> &middot; generated {html.escape(generated_at)}</div>"
-        f'<div class="welcome">{WELCOME_HTML}</div>'
+        f'<div class="welcome">{welcome_html()}</div>'
         f'<div class="overall">{overall_html}</div>'
         f'<div class="section-title">Modules</div>'
         f"{group_html}"
@@ -709,7 +807,7 @@ def build_catalog(
         if m.has_int_coverage:
             int_entry = m.int_summary.to_catalog_entry()
             int_entry["report"] = m.int_report
-            int_entry["tier"] = coverage_tier(m.int_summary.line.percent, True, thresholds)
+            int_entry["graded"] = False
         agg = m.codeql_summary
         codeql_entry = None
         if agg is not None:
@@ -718,13 +816,13 @@ def build_catalog(
             codeql_entry.setdefault("tier", codeql_tier(agg.get("worst")))
         checks_entry = None
         if m.checks_summary is not None:
-            passed = int(m.checks_summary.get("passed", 0) or 0)
-            failed = int(m.checks_summary.get("failed", 0) or 0)
+            passed = _count(m.checks_summary.get("passed"))
+            failed = _count(m.checks_summary.get("failed"))
             checks_entry = {
                 "passed": passed,
                 "failed": failed,
-                "skipped": int(m.checks_summary.get("skipped", 0) or 0),
-                "tier": checks_tier(passed, failed),
+                "skipped": _count(m.checks_summary.get("skipped")),
+                "tier": m.checks_tier,
                 "report": m.checks_report,
             }
         sdd_entry = None
@@ -761,17 +859,13 @@ def build_catalog(
                         m.has_coverage,
                         thresholds,
                     ),
-                    "int": (
-                        coverage_tier(m.int_summary.line.percent, True, thresholds)
-                        if m.has_int_coverage
-                        else None
-                    ),
+                    # Integration test coverage is published but not graded.
+                    "int": None,
                     "codeql": (
                         codeql_tier(agg.get("worst")) if agg is not None else None
                     ),
-                    "checks": (
-                        checks_entry["tier"] if checks_entry is not None else None
-                    ),
+                    # The checklist always participates; none published is silver.
+                    "checks": m.checks_tier,
                     # SDD always participates; missing SDD grades as bronze.
                     "sdd": m.sdd_tier,
                 },
@@ -788,7 +882,7 @@ def build_catalog(
     if overall_int is not None and overall_int.line.total > 0:
         overall_int_entry = overall_int.to_catalog_entry()
         overall_int_entry["report"] = overall_int_report
-        overall_int_entry["tier"] = coverage_tier(overall_int.line.percent, True, thresholds)
+        overall_int_entry["graded"] = False
 
     overall_codeql_entry = None
     overall_agg = aggregate_codeql(overall_codeql_checks.values())
@@ -1014,6 +1108,16 @@ def main(argv=None) -> int:
         thresholds=thresholds,
     )
     (dest / "index.html").write_text(html_text, encoding="utf-8")
+    (dest / GRADES_PAGE).write_text(
+        render_grades_html(
+            ref=args.ref,
+            ref_type=args.ref_type,
+            commit=args.commit,
+            generated_at=generated_at,
+            thresholds=thresholds,
+        ),
+        encoding="utf-8",
+    )
 
     print(f"catalog: wrote {dest/'catalog.json'} ({len(entries)} modules)", file=sys.stderr)
     return 0

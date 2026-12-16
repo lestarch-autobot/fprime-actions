@@ -75,6 +75,9 @@ class FppModel:
     output_ports: List[Port] = field(default_factory=list)
     state_machines: List[StateMachine] = field(default_factory=list)
     fpp_files: List[Path] = field(default_factory=list)
+    #: A component body declares a port or imports an interface.  Ports of
+    #: a standalone ``interface`` block do not count.
+    component_has_ports: bool = False
 
     @property
     def data_products(self) -> List[str]:
@@ -129,8 +132,33 @@ def _parse_state_machines(text: str) -> List[StateMachine]:
     return machines
 
 
+_COMPONENT_RE = re.compile(r"\bcomponent\s+\w+\s*\{")
+_COMPONENT_PORT_RE = re.compile(r"\b(?:input|output)\s+port\s+\w+\s*:|\bimport\s+[\w.]+")
+
+
+def _component_bodies(text: str) -> List[str]:
+    """Brace-delimited bodies of the component definitions in ``text``."""
+    bodies = []
+    for match in _COMPONENT_RE.finditer(text):
+        depth = 0
+        start = match.end() - 1
+        end = len(text)
+        for idx in range(start, len(text)):
+            if text[idx] == "{":
+                depth += 1
+            elif text[idx] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = idx
+                    break
+        bodies.append(text[start:end])
+    return bodies
+
+
 def parse_fpp_text(text: str, model: FppModel) -> None:
     text = strip_comments(text)
+    if any(_COMPONENT_PORT_RE.search(body) for body in _component_bodies(text)):
+        model.component_has_ports = True
     model.commands.extend(_COMMAND_RE.findall(text))
     model.telemetry.extend(_TELEMETRY_RE.findall(text))
     model.events.extend(_EVENT_RE.findall(text))
