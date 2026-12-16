@@ -45,6 +45,15 @@ inputs:
       permissions: { actions: read, checks: read } besides contents: write.
     required: false
     default: "false"
+  evidence-deployments:
+    description: >
+      Names of the deployments the run-for-record must have a build record of
+      (checklist-evidence 'name'), separated by commas or newlines.  When every
+      one has reported, a component no deployment instantiates is recorded NO
+      on "built into a deployment"; while one is missing the row stays
+      UNCHECKED and names it.
+    required: false
+    default: ""
   evidence-complete:
     description: >
       If 'true', every deployment job of the commit is known to have reported, so
@@ -133,6 +142,7 @@ runs:
         commit: ${{ github.sha }}
         ci-status: "true"
         evidence-complete: ${{ inputs.evidence-complete }}
+        evidence-deployments: ${{ inputs.evidence-deployments }}
         artifact-name: "checklist-record"
         tool-version: ${{ inputs.tool-version }}
 
