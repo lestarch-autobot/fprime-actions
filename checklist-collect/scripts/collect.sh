@@ -9,6 +9,8 @@
 # not read, so a fork cannot contribute to another repository's record.
 #
 # Writes  <dest>/evidence/<run-id>/...   every checklist-evidence-* artifact
+#         <dest>/evidence/relay/...      records of checklist-evidence-relay-<commit>
+#                                        artifacts (see below)
 #         <dest>/results/...             the newest checklist-results artifact
 #         <dest>/scan/...                the newest checklist-scan artifact
 #         <dest>/feed/<name>/...         artifacts named <feed-prefix>* (another
@@ -61,4 +63,38 @@ while IFS="$(printf '\t')" read -r run event head; do
     done <<< "$names"
 done <<< "$RUNS"
 
-echo "collect: ${count} evidence artifact(s); results: ${have_results}; scan: ${have_scan}; feed run: ${feed_run:-none}"
+# Records relayed for this commit by a run that belongs to another one: an orchestrator started
+# by workflow_run or workflow_dispatch (e.g. one that dispatches other repositories' CI) uploads
+# them as checklist-evidence-relay-<commit>.  A pull request's own run could upload that name
+# too, so the run is checked: only those two events, which a fork cannot start, are read.
+relay=0
+RELAYS="$(gh api --paginate "repos/${REPOSITORY}/actions/artifacts?name=checklist-evidence-relay-${COMMIT}&per_page=100" \
+    --jq '.artifacts[] | select(.expired == false) | [.id, (.workflow_run.id // "")] | @tsv' \
+    | sort -t "$(printf '\t')" -k1,1nr)" || RELAYS=""
+while IFS="$(printf '\t')" read -r artifact run; do
+    [ -n "$artifact" ] && [ -n "$run" ] || continue
+    info="$(gh api "repos/${REPOSITORY}/actions/runs/${run}" \
+        --jq '[.event, (.head_repository.full_name // "")] | @tsv')" || continue
+    IFS="$(printf '\t')" read -r event head <<< "$info"
+    case "$event" in workflow_run|workflow_dispatch) ;; *) continue ;; esac
+    [ "$head" = "$REPOSITORY" ] || continue
+    dir="$DEST/relay-tmp/${artifact}"
+    mkdir -p "$dir"
+    if gh api "repos/${REPOSITORY}/actions/artifacts/${artifact}/zip" > "$dir.zip" \
+        && unzip -q -o "$dir.zip" '*.jsonl' -d "$dir"; then
+        # Newest first: a file of an earlier run (same reporter, re-run) is not read again.
+        for file in "$dir"/*.jsonl; do
+            [ -f "$file" ] || continue
+            name="$(basename "$file")"
+            if printf '%s' "$name" | grep -Eqx '[A-Za-z0-9._-]{1,200}' && [ ! -e "$DEST/evidence/relay/$name" ]; then
+                mkdir -p "$DEST/evidence/relay"
+                cp "$file" "$DEST/evidence/relay/$name" && relay=$((relay + 1))
+            fi
+        done
+    else
+        echo "collect: could not download relayed artifact $artifact" >&2
+    fi
+done <<< "$RELAYS"
+rm -rf "$DEST/relay-tmp"
+
+echo "collect: ${count} evidence artifact(s); ${relay} relayed file(s); results: ${have_results}; scan: ${have_scan}; feed run: ${feed_run:-none}"
