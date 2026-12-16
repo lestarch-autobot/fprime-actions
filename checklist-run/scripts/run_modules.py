@@ -48,6 +48,9 @@ def run_module(module: str, args: argparse.Namespace) -> dict:
     proc = subprocess.run(command, capture_output=True, text=True, check=False)
     ok = proc.returncode in RESULT_CODES and (out / "checklist.json").is_file()
     if not ok:
+        # Whatever a failed run left behind is not a checklist: it must not be published.
+        for name in ("checklist.md", "checklist.json"):
+            (out / name).unlink(missing_ok=True)
         (out / "error.log").write_text(proc.stdout + proc.stderr, encoding="utf-8")
     summary = {}
     if ok:
