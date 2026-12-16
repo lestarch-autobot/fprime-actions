@@ -139,6 +139,7 @@ def tool_checks(tool_results: Path | None, module_path: str) -> tuple[list[dict]
             "id": str(item["id"]),
             "status": str(item.get("status", "")),
             "stale": any(str(note).startswith("STALE") for note in item.get("notes") or []),
+            "kind": str(item.get("kind", "")),
         }
         for item in doc["items"]
         if isinstance(item, dict) and item.get("id")

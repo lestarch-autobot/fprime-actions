@@ -89,21 +89,45 @@ D1-D5, I1, I3, U3) for every module discovered by
 `coverage-common/scripts/discover.py`, writes
 `<module>/checks/summary.json` + `<module>/checks/index.html` to the
 baseline branch, and regenerates `index.html`/`catalog.json` so every module
-row gains a **Checks** badge (platinum: all pass; gold >= 90% pass;
-silver >= 80%; bronze below).
+row gains a **Checklist** badge.
 
-When the filled checklist is published (`checklist: true`), the badge is
-graded from its rows by gates instead, each tier requiring the one below:
+## Grades
 
-| Tier | Gate |
-|---|---|
-| Bronze | A checklist is published |
-| Silver | No NO in requirements, design and implementation (sections 1-3), in "builds into a deployment" (5.2) or in "CI passes" (5.5) |
-| Gold | No NO in unit testing (section 4), and no row UNCHECKED |
-| Platinum | Runs on hardware (5.3), no NO anywhere, and no row awaiting review or STALE |
+A module's grade is the lowest tier of its graded categories, and each tier
+also requires the bars of the tiers below it. The generated `grades.html`
+appendix page holds this table; every badge on the pages links to its cell.
 
-N/A never counts against a tier. An open row is not a failure: UNCHECKED
-caps the badge at silver, REVIEW at gold.
+| Category | Bronze | Silver | Gold | Platinum |
+|---|---|---|---|---|
+| Build and CI | Compiles and CI passes | as bronze | as bronze | as bronze |
+| Unit test coverage (line) | nothing required | unit tests exist; >= 80% | >= 90% | >= 95% |
+| SDD (`docs/sdd.md`) | nothing required | not a template: at least one filled section | introduction and design sections filled; port table present | every section filled; every table present, including an idiosyncrasies table (may be empty) |
+| Static analysis | nothing required | nothing required | no high severity finding | no findings |
+| Checklist | nothing required | nothing required | published; no NO and no UNCHECKED in the critical rows | no row NO, UNCHECKED, awaiting review or STALE; runs on hardware |
+| Integration tests (not graded yet) | - | - | at least one exercises the component | all pass |
+| Integration test coverage (not graded yet) | - | - | - | high line coverage |
+
+* **Ungraded** sits below bronze: "CI passes" (5.5) is answered NO.
+* **Coverage** cut-offs come from `coverage.tiers` in the config file. A
+  module with no unit test coverage is bronze.
+* **Checklist** is graded from the rows of the filled checklist
+  (`checklist: true`). The critical rows are requirements (section 1),
+  design (2), unit testing (4, which holds the leak check), "builds into a
+  deployment" (5.2) and "CI passes" (5.5); any other row may be NO at gold.
+  Platinum needs the hardware run (5.3) answered YES, or N/A by a recorded
+  human decision; N/A otherwise never counts against a tier. A module with
+  no filled checklist cannot pass silver, whatever its check results.
+* **SDD** is graded from structure, never from word counts. A section is
+  filled when it or a subsection holds any content (text, a table, a
+  diagram) and no TBD/TODO marker. At gold the port table is required when
+  the FPP model declares ports; requirements and the ground interface
+  tables may be missing. Platinum requires the sections `Introduction`,
+  `Requirements`, `Design`, `Ground Interface`, `Example Uses`,
+  `Idiosyncrasies` and `Tests` (override with `sdd.sections` in the config
+  file), a requirements table, and a table for each interface kind the
+  model declares.
+* **Integration tests and their coverage** are published and shown, but do
+  not affect any grade until their bars are enabled.
 
 Results from the build-level checks (D6, I2, I4, U1, U4, U5, C1), run as
 earlier workflow steps with `--json-output`, can be merged in via the
@@ -124,7 +148,7 @@ permissions:
 | `baseline-branch-prefix` | `coverage`                     | Prefix applied to `<ref-name>` to form the baseline branch.    |
 | `checks-subdirectory`    | `checks`                       | Subdirectory under each module holding check results.          |
 | `extra-results`          | `""`                           | Newline-separated JSON-Lines result files to merge.            |
-| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge gates and cut-offs are fixed, see above). |
+| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds and SDD sections; see Grades above). |
 
 ## Outputs
 

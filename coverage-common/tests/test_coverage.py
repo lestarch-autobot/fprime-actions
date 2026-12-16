@@ -293,9 +293,10 @@ def test_tier_computation():
     assert coverage_tier(60.0, True, custom) == "silver"
 
     assert codeql_tier(None) == "platinum"
-    assert codeql_tier("low") == "silver"
-    assert codeql_tier("medium") == "bronze"
-    assert codeql_tier("error") == "bronze"
+    # Static analysis is not required below gold: a high finding is silver.
+    assert codeql_tier("low") == "gold"
+    assert codeql_tier("medium") == "gold"
+    assert codeql_tier("error") == "silver"
 
     assert normalize_severity("error") == "error"
     assert normalize_severity("warning") == "medium"
@@ -376,7 +377,7 @@ def test_catalog_groups_and_rollup():
         assert rc == 0
 
         cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
-        assert cat_doc["schema"] == 6
+        assert cat_doc["schema"] == 7
         assert cat_doc["ref"] == "devel"
         assert cat_doc["commit"] == "deadbeefcafe1234"
         assert cat_doc["thresholds"] == {"platinum": 95.0, "gold": 90.0, "silver": 80.0}
@@ -408,7 +409,22 @@ def test_catalog_groups_and_rollup():
         assert ">UT Coverage</th>" in index_html
         assert ">Int Coverage</th>" in index_html
         assert ">Checklist</th>" in index_html
-        assert ">CodeQL</th>" in index_html
+        assert ">Static Analysis</th>" in index_html
+        # Every badge links to its description on the grades appendix page
+        assert '<span class="badge' not in index_html
+        assert 'href="grades.html#ut-platinum"' in index_html
+        assert 'href="grades.html#platinum"' in index_html
+        # No checklist published: the module cannot pass silver
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["checks"] == "silver"
+        assert 'href="grades.html#checklist-silver"' in index_html
+        grades = (dest / "grades.html").read_text(encoding="utf-8")
+        for category in ("build", "ut", "sdd", "static", "checklist", "int-tests", "int"):
+            for tier in ("bronze", "silver", "gold", "platinum"):
+                assert f'id="{category}-{tier}"' in grades, (category, tier)
+        for tier in ("platinum", "gold", "silver", "bronze", "ungraded"):
+            assert f'<tr id="{tier}">' in grades
+        assert "at least 80%" in grades and "at least 95%" in grades
+        assert grades.count("(not graded yet)") == 2
         assert "badge-platinum" in index_html
         assert "badge-bronze" in index_html
         assert "no UT" in index_html
@@ -422,7 +438,9 @@ def test_catalog_groups_and_rollup():
         assert "badge-platinum" in mod_page
         assert ">Unit Test Coverage</td>" in mod_page
         # h1 roll-up badge is bronze: the missing SDD drags it down
-        assert '<span class="badge badge-bronze">Bronze</span></h1>' in mod_page
+        assert 'href="../../grades.html#bronze" title="What Bronze means">Bronze</a></h1>' in mod_page
+        assert 'href="../../grades.html#ut-platinum"' in mod_page
+        assert 'href="../../grades.html#sdd-bronze"' in mod_page
         assert 'class="welcome"' in mod_page
         assert ">Integration Test Coverage</td>" in mod_page
         assert ">Software Description Document</td>" in mod_page
@@ -702,21 +720,21 @@ def test_codeql_findings_per_module_pages_and_summaries():
         ])
         assert rc == 0
 
-        # Module with a high-severity finding -> error/bronze
+        # Module with a high-severity finding -> error/silver
         cmd = json.loads((dest / "Svc/CmdDispatcher/codeql/summary.json").read_text())
         assert cmd["findings"] == 1
         assert cmd["worst"] == "error"  # security-severity 8.8 overrides SARIF warning
-        assert cmd["tier"] == "bronze"
+        assert cmd["tier"] == "silver"
         page = (dest / "Svc/CmdDispatcher/codeql/index.html").read_text()
         assert "cpp/high-risk" in page
         assert "Dangerous thing." in page
         assert "blob/deadbeefcafe1234/Svc/CmdDispatcher/CmdDispatcher.cpp#L42" in page
 
-        # Module with a note-level finding -> low/silver
+        # Module with a note-level finding -> low/gold
         i2c = json.loads((dest / "Drv/I2c/codeql/summary.json").read_text())
         assert i2c["findings"] == 1
         assert i2c["worst"] == "low"
-        assert i2c["tier"] == "silver"
+        assert i2c["tier"] == "gold"
 
         # Clean module -> platinum with clean page
         clean = json.loads((dest / "Fw/Clean/codeql/summary.json").read_text())
@@ -803,12 +821,13 @@ def test_catalog_merges_codeql_and_coverage():
         assert by_path["Svc/CmdDispatcher"]["tiers"]["ut"] == "platinum"
         # CodeQL data present
         assert by_path["Svc/CmdDispatcher"]["codeql"]["findings"] == 1
-        assert by_path["Svc/CmdDispatcher"]["tiers"]["codeql"] == "bronze"
-        assert by_path["Drv/I2c"]["tiers"]["codeql"] == "silver"
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["codeql"] == "silver"
+        assert by_path["Drv/I2c"]["tiers"]["codeql"] == "gold"
         assert cat_doc["overall_codeql"]["findings"] == 3
 
         index_html = (dest / "index.html").read_text(encoding="utf-8")
-        assert "badge-silver" in index_html
+        assert 'href="grades.html#static-silver"' in index_html
+        assert 'href="grades.html#static-gold"' in index_html
         assert "1 finding" in index_html
         assert "codeql/index.html" in index_html
 
@@ -1027,16 +1046,22 @@ def test_mirror_int_artifact_lands_in_int_coverage():
         assert cat_doc["overall_int"]["report"] == "int-coverage/coverage-all.html"
         by_path = {m["path"]: m for m in cat_doc["modules"]}
         assert by_path["Svc/Health"]["int"]["report"] == "Svc/Health/int-coverage/index.html"
-        assert by_path["Svc/Health"]["tiers"]["int"] is not None
+        # Integration coverage is published but not graded
+        assert by_path["Svc/Health"]["tiers"]["int"] is None
+        assert by_path["Svc/Health"]["int"]["graded"] is False
+        assert "tier" not in by_path["Svc/Health"]["int"]
+        assert "tier" not in cat_doc["overall_int"]
 
         index_html = (dest / "index.html").read_text(encoding="utf-8")
         assert '<strong>Int coverage:</strong> <span class="no-cov">no data</span>' not in index_html
         assert 'href="int-coverage/coverage-all.html"' in index_html
+        assert 'href="grades.html#int">not graded</a>' in index_html
 
         # Module page links its filtered report and the full-system record.
         mod_page = (dest / "Svc/Health" / "index.html").read_text(encoding="utf-8")
         assert 'href="int-coverage/index.html"' in mod_page
         assert "full-system report" in mod_page
+        assert 'href="../../grades.html#int">not graded</a>' in mod_page
         assert "../../int-coverage/coverage-all.html#:~:text=Svc/Health" in mod_page
 
 

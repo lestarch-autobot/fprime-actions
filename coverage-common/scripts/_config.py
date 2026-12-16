@@ -12,6 +12,11 @@ Schema (all keys optional; defaults apply when the file or key is absent)::
         gold: 90
         silver: 80
 
+    sdd:
+      sections:         # headings a complete (platinum) SDD holds
+        - Introduction
+        - Requirements
+
     docs:
       base_url: https://fprime.jpl.nasa.gov   # rendered docs site; "" disables links
 

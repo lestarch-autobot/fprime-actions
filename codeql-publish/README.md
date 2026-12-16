@@ -103,8 +103,11 @@ aggregates all checks (summed findings, worst severity).
   thresholds come from the repo's checklist config file (see below);
   defaults are platinum >= 95, gold >= 90, silver >= 80, bronze below.
   No coverage data is bronze.
-* **CodeQL**: no findings -> platinum; worst finding low -> silver;
-  medium or error -> bronze.
+* **Static analysis**: no findings -> platinum; worst finding low or
+  medium -> gold; a high severity (error) finding -> silver.
+
+Every badge links to the generated `grades.html` appendix page; see the
+Grades section of `component-checks/README.md` for all categories.
 
 ## Checklist configuration
 

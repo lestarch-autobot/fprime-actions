@@ -3,18 +3,23 @@
 artifacts onto the baseline branch.
 
 The grade is purely structural (no human or LLM adjudication) and derived
-from the module's ``docs/sdd.md``:
+from the module's ``docs/sdd.md``.  It counts filled sections and tables,
+never words:
 
-    * bronze:   no SDD, or a stock/unfilled template (headings only, or a
-                high TBD/TODO/placeholder ratio)
-    * silver:   a non-placeholder intro plus a couple of filled sections
-    * gold:     many filled sections with substantive prose
-    * platinum: gold, plus markdown tables describing the interface
-                (ports/commands/telemetry/parameters/...) covering every
-                item kind the module's FPP model declares
+    * bronze:   no SDD, or a stock/unfilled template (headings only, or
+                only TBD/TODO/placeholder text)
+    * silver:   not a template: at least one section is filled
+    * gold:     the introduction and design sections are filled and the
+                port table is present (when the FPP model declares ports);
+                requirements and the ground interface tables may be missing
+    * platinum: every expected section is filled and every table is present:
+                requirements, ports, one per interface kind the FPP model
+                declares, and an idiosyncrasies table, which may be empty
 
-Thresholds are configurable through the ``sdd:`` section of the checklist
-config file (``.github/module-checklist.yml``).
+A section is filled when it, or a subsection, holds any content (text, a
+table, a diagram, code) and no placeholder marker.  The expected sections
+are configurable through ``sdd.sections`` in the checklist config file
+(``.github/module-checklist.yml``): a list of heading keywords.
 
 Output layout (matching the checks publisher)::
 
@@ -31,7 +36,7 @@ import html
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
@@ -48,10 +53,12 @@ SCHEMA_VERSION = 1
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
 _DIVIDER_RE = re.compile(r"^\s*\|?\s*:?-{3,}")
+# Markers of unwritten text.  The acronyms match in upper case only, and
+# ordinary words ("placeholder", "fill in") do not count: both appear in
+# finished designs.
 _PLACEHOLDER_RE = re.compile(
-    r"\b(TBD|TODO|TBW|TBR|FIXME|XXX|to be (?:determined|written|completed|done)|"
-    r"fill (?:in|me)|placeholder|lorem ipsum)\b",
-    re.IGNORECASE,
+    r"\b(?:TBD|TODO|TBW|TBR|FIXME|XXX)\b|"
+    r"(?i:\bto be (?:determined|written|completed|done)\b|\bfill me\b|\blorem ipsum\b)"
 )
 
 #: FPP item kind -> keywords that identify its interface table header.
@@ -65,87 +72,148 @@ TABLE_KEYWORDS = {
 }
 
 
+#: Heading keyword of each section a complete SDD holds.  A section matches
+#: when its heading, numbering stripped, contains the keyword.
+DEFAULT_SECTIONS = (
+    "introduction",
+    "requirements",
+    "design",
+    "ground interface",
+    "example uses",
+    "idiosyncrasies",
+    "tests",
+)
+_INTRO_KEYWORDS = ("introduction", "overview")
+_GROUND_KINDS = ("commands", "telemetry", "events", "parameters", "data_products")
+
+
 @dataclass(frozen=True)
 class SddThresholds:
-    """Structural cut-offs for the SDD tier grade."""
+    """What a complete SDD holds."""
 
-    min_section_words: int = 15  # prose words for a section to count as filled
-    silver_sections: int = 2
-    gold_sections: int = 4
-    gold_words: int = 150  # total prose words required for gold
+    sections: tuple = DEFAULT_SECTIONS
 
 
 def sdd_thresholds(config: dict) -> SddThresholds:
     """Read ``sdd:`` overrides from the checklist config, if any."""
     section = config.get("sdd") or {}
-    defaults = SddThresholds()
-
-    def _int(key: str, fallback: int) -> int:
-        try:
-            return int(section.get(key, fallback))
-        except (TypeError, ValueError):
-            print(f"config: sdd.{key} is not a number; using {fallback}", file=sys.stderr)
-            return fallback
-
-    return SddThresholds(
-        min_section_words=_int("min_section_words", defaults.min_section_words),
-        silver_sections=_int("silver_sections", defaults.silver_sections),
-        gold_sections=_int("gold_sections", defaults.gold_sections),
-        gold_words=_int("gold_words", defaults.gold_words),
-    )
+    for key in ("min_section_words", "silver_sections", "gold_sections", "gold_words"):
+        if key in section:
+            print(f"config: sdd.{key} is no longer used; the SDD grade does not count words", file=sys.stderr)
+    sections = section.get("sections")
+    if sections is None:
+        return SddThresholds()
+    if not isinstance(sections, list) or not all(isinstance(s, str) and s.strip() for s in sections):
+        print("config: sdd.sections is not a list of headings; using the default", file=sys.stderr)
+        return SddThresholds()
+    return SddThresholds(sections=tuple(s.strip().lower() for s in sections))
 
 
 @dataclass
 class Section:
     title: str
-    prose_words: int = 0
+    level: int = 0
+    content_lines: int = 0
     placeholder_hits: int = 0
+    tables: int = 0
+    children: List["Section"] = field(default_factory=list)
 
-    def filled(self, thresholds: SddThresholds) -> bool:
-        return self.prose_words >= thresholds.min_section_words and self.placeholder_hits == 0
+    @property
+    def key(self) -> str:
+        """Heading text lowered, without numbering or markup."""
+        return re.sub(r"^[\d.\s]+", "", re.sub(r"[`*_]", "", self.title)).strip().lower()
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    @property
+    def filled(self) -> bool:
+        """Holds content, here or in a subsection, and no placeholder marker."""
+        nodes = list(self.walk())
+        return any(n.content_lines for n in nodes) and not any(n.placeholder_hits for n in nodes)
+
+    @property
+    def has_table(self) -> bool:
+        return any(n.tables for n in self.walk())
+
+
+def _is_table_header(lines: List[str], i: int) -> bool:
+    return "|" in lines[i] and i + 1 < len(lines) and bool(_DIVIDER_RE.match(lines[i + 1]))
 
 
 def _split_sections(lines: List[str]) -> List[Section]:
-    """Split the document into heading-delimited sections, counting prose.
+    """Split the document into its heading-delimited sections, in order.
 
-    Table rows, table dividers, code fences, and headings do not count as
-    prose; everything else contributes its word count.
+    Each section records its own content lines, placeholder markers and
+    tables, and the sections nested under it.  Any non-blank line that is
+    not a heading or a table divider is content; code fences are content
+    and are not searched for headings or placeholders.
     """
     sections: List[Section] = []
     current = Section(title="(preamble)")
+    stack: List[Section] = []
     in_code = False
     for i, line in enumerate(lines):
         stripped = line.strip()
         if stripped.startswith("```") or stripped.startswith("~~~"):
             in_code = not in_code
+            current.content_lines += 1
             continue
         if in_code:
             continue
         match = _HEADING_RE.match(line)
         if match:
             sections.append(current)
-            current = Section(title=match.group(1).strip())
+            level = len(line.lstrip()) - len(line.lstrip().lstrip("#"))
+            current = Section(title=match.group(1).strip(), level=level)
+            while stack and stack[-1].level >= level:
+                stack.pop()
+            if stack:
+                stack[-1].children.append(current)
+            stack.append(current)
             continue
-        # Table rows and divider lines do not count as prose.
-        if "|" in line or _DIVIDER_RE.match(line):
+        if not stripped or _DIVIDER_RE.match(line):
             continue
+        if _is_table_header(lines, i):
+            current.tables += 1
         current.placeholder_hits += len(_PLACEHOLDER_RE.findall(line))
-        current.prose_words += len(stripped.split())
+        current.content_lines += 1
     sections.append(current)
     return sections
 
 
-def _table_kinds(lines: List[str]) -> List[str]:
-    """FPP item kinds covered by interface tables in the document."""
+def _table_kinds(lines: List[str], sections: List[Section]) -> List[str]:
+    """FPP item kinds covered by interface tables in the document.
+
+    A table covers a kind when its header row names it, or when it sits
+    in a section whose heading names it.
+    """
     kinds: set[str] = set()
+    in_code = False
     for i, line in enumerate(lines):
-        if "|" not in line or i + 1 >= len(lines) or not _DIVIDER_RE.match(lines[i + 1]):
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        if in_code or not _is_table_header(lines, i):
             continue
         header = line.lower()
         for kind, keywords in TABLE_KEYWORDS.items():
             if any(k in header for k in keywords):
                 kinds.add(kind)
+    for section in sections:
+        if not section.tables:
+            continue
+        for kind, keywords in TABLE_KEYWORDS.items():
+            if any(k in section.key for k in keywords):
+                kinds.add(kind)
     return sorted(kinds)
+
+
+def _find(sections: List[Section], *keywords: str) -> Optional[Section]:
+    """The first section whose heading holds a keyword, preferring a filled one."""
+    matches = [s for s in sections if any(k in s.key for k in keywords)]
+    return next((s for s in matches if s.filled), matches[0] if matches else None)
 
 
 def grade_sdd(
@@ -155,19 +223,16 @@ def grade_sdd(
 ) -> dict:
     """Grade an SDD's text; ``text=None`` means no SDD exists (bronze).
 
-    Returns a metrics dict including the ``tier``.
+    Returns a metrics dict including the ``tier`` and, in ``missing``, what
+    keeps the document from platinum.
     """
     if text is None:
         return {"tier": "bronze", "has_sdd": False}
 
     lines = text.splitlines()
-    headed = [s for s in _split_sections(lines) if s.title != "(preamble)"]
-    body = headed[1:]  # sections after the document title heading
-    intro = body[0] if body else None
-    filled = [s for s in body if s.filled(thresholds)]
-    total_words = sum(s.prose_words for s in body)
-    placeholder_hits = sum(s.placeholder_hits for s in body)
-    table_kinds = _table_kinds(lines)
+    sections = _split_sections(lines)
+    headed = [s for s in sections if s.title != "(preamble)"]
+    table_kinds = _table_kinds(lines, headed)
 
     # Which FPP item kinds the module declares, keyed like TABLE_KEYWORDS.
     declared: list[str] = []
@@ -182,29 +247,52 @@ def grade_sdd(
         }
         declared = [k for k in TABLE_KEYWORDS if declared_items[k]]
 
+    def is_filled(*keywords: str) -> bool:
+        section = _find(headed, *keywords)
+        return section is not None and section.filled
+
+    def has_table(*keywords: str) -> bool:
+        return any(s.has_table for s in headed if any(k in s.key for k in keywords))
+
+    gold_missing: list[str] = []
+    if not is_filled(*_INTRO_KEYWORDS):
+        gold_missing.append("introduction section")
+    if not is_filled("design"):
+        gold_missing.append("design section")
+    if "ports" in declared and "ports" not in table_kinds:
+        gold_missing.append("ports table")
+
+    platinum_missing: list[str] = []
+    for name in thresholds.sections:
+        keywords = _INTRO_KEYWORDS if name == "introduction" else (name,)
+        if name not in ("introduction", "design") and not is_filled(*keywords):
+            platinum_missing.append(f"{name} section")
+    if not has_table("requirement"):
+        platinum_missing.append("requirements table")
+    for kind in _GROUND_KINDS:
+        if kind in declared and kind not in table_kinds:
+            platinum_missing.append(f"{kind.replace('_', ' ')} table")
+    if not has_table("idiosyncras"):
+        platinum_missing.append("idiosyncrasies table")
+
+    filled = [s for s in sections if s.filled]
     tier = "bronze"
-    if intro is not None and intro.filled(thresholds) and len(filled) >= thresholds.silver_sections:
+    if filled:
         tier = "silver"
-        if len(filled) >= thresholds.gold_sections and total_words >= thresholds.gold_words:
+        if not gold_missing:
             tier = "gold"
-            needed = declared if declared else None
-            covered = (
-                all(kind in table_kinds for kind in needed)
-                if needed is not None
-                else bool(table_kinds)
-            )
-            if covered:
+            if not platinum_missing:
                 tier = "platinum"
 
     return {
         "tier": tier,
         "has_sdd": True,
-        "sections": len(body),
-        "filled_sections": len(filled),
-        "prose_words": total_words,
-        "placeholder_hits": placeholder_hits,
+        "sections": len(headed),
+        "filled_sections": len([s for s in headed if s.filled]),
+        "placeholder_hits": sum(s.placeholder_hits for s in sections),
         "table_kinds": table_kinds,
         "declared_kinds": sorted(declared),
+        "missing": gold_missing + platinum_missing,
     }
 
 
@@ -223,21 +311,24 @@ th { font-weight: 500; color: #57606a; font-size: 0.85rem; border-bottom: 1px so
 .badge-gold     { background: #fff3c4; color: #7d5a00; border-color: #d4af37; }
 .badge-silver   { background: #f0f0f0; color: #57606a; border-color: #c0c0c0; }
 .badge-bronze   { background: #f5e0d1; color: #8a4412; border-color: #cd7f32; }
+a.badge { text-decoration: none; }
 .missing { color: #6e7781; font-style: italic; }
 """
 
 METRIC_LABELS = [
     ("sections", "Sections"),
     ("filled_sections", "Filled sections"),
-    ("prose_words", "Prose words"),
     ("placeholder_hits", "Placeholder markers"),
     ("table_kinds", "Interface tables"),
     ("declared_kinds", "FPP-declared kinds"),
+    ("missing", "Missing for platinum"),
 ]
 
 
 def render_page(module_path: str, metrics: dict, *, ref: str, commit: str, generated_at: str) -> str:
     tier = metrics["tier"]
+    # The SDD page sits one level below the module directory.
+    root = "../" * (module_path.count("/") + 2)
     rows = []
     if metrics.get("has_sdd"):
         rendered = metrics.get("rendered_url")
@@ -268,7 +359,8 @@ def render_page(module_path: str, metrics: dict, *, ref: str, commit: str, gener
         f"<title>SDD \u2014 {html.escape(module_path)}</title>"
         f"<style>{CSS}</style></head><body>"
         f"<h1>Software Description Document \u2014 <code>{html.escape(module_path)}</code> "
-        f'<span class="badge badge-{tier}">{tier.capitalize()}</span></h1>'
+        f'<a class="badge badge-{tier}" href="{root}grades.html#sdd-{tier}" '
+        f'title="What {tier.capitalize()} means">{tier.capitalize()}</a></h1>'
         f'<div class="meta"><a href="../index.html">\u2190 module</a> &middot; '
         f"<code>{html.escape(ref)}</code> @ <code>{html.escape(commit[:12])}</code> "
         f"&middot; generated {html.escape(generated_at)}</div>"
