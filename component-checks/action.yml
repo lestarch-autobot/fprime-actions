@@ -45,6 +45,14 @@ inputs:
       permissions: { actions: read, checks: read } besides contents: write.
     required: false
     default: "false"
+  evidence-complete:
+    description: >
+      If 'true', every deployment job of the commit is known to have reported, so
+      a component no reported deployment instantiates is recorded NO on "built
+      into a deployment". Leave 'false' unless the caller waits for those jobs:
+      a late or expired record would otherwise publish a false NO.
+    required: false
+    default: "false"
   checklist-subdirectory:
     description: "Subdirectory under each module in the baseline branch holding the filled checklist"
     required: false
@@ -124,7 +132,7 @@ runs:
         evidence: ${{ steps.collect.outputs.evidence }}
         commit: ${{ github.sha }}
         ci-status: "true"
-        evidence-complete: "true"
+        evidence-complete: ${{ inputs.evidence-complete }}
         artifact-name: "checklist-record"
         tool-version: ${{ inputs.tool-version }}
 

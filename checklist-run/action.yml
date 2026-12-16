@@ -79,6 +79,7 @@ runs:
         set -euo pipefail
         OUT="${RUNNER_TEMP}/checklist-results"
         rm -rf "$OUT"; mkdir -p "$OUT"
+        echo "results=$OUT" >> "$GITHUB_OUTPUT"
         python3 "${COMMON_PATH}/scripts/discover.py" --root . > "${RUNNER_TEMP}/checklist-modules.jsonl"
         ARGS=()
         [ -n "$SARIF" ] && ARGS+=(--sarif "$SARIF")
@@ -89,9 +90,8 @@ runs:
           --evidence "${EVIDENCE:-${RUNNER_TEMP}/checklist-no-evidence}" \
           --commit "$COMMIT" --repository "$GITHUB_REPOSITORY" "${ARGS[@]}"
         find "$OUT" -name '*.work' -prune -exec rm -rf {} +
-        echo "results=$OUT" >> "$GITHUB_OUTPUT"
     - name: "Upload checklists"
-      if: inputs.artifact-name != ''
+      if: always() && inputs.artifact-name != '' && steps.run.outputs.results != ''
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name }}

@@ -18,9 +18,9 @@ set -euo pipefail
 
 REPOSITORY="$1"; COMMIT="$2"; DEST="$3"; EVENTS="$4"; HEAD_REPOSITORY="${5:-$1}"; FEED_PREFIX="${6:-}"
 
-case "$COMMIT" in
-    *[!0-9a-f]*|"") echo "collect: '$COMMIT' is not a commit id" >&2; exit 2 ;;
-esac
+if ! printf '%s' "$COMMIT" | grep -Eqx '[0-9a-f]{40}|[0-9a-f]{64}'; then
+    echo "collect: '$COMMIT' is not a full commit id" >&2; exit 2
+fi
 mkdir -p "$DEST/evidence" "$DEST/results" "$DEST/scan" "$DEST/feed"
 
 # Newest first, so the first results/scan artifact found is the newest.
@@ -36,6 +36,11 @@ while IFS="$(printf '\t')" read -r run event head; do
     names="$(gh api --paginate "repos/${REPOSITORY}/actions/runs/${run}/artifacts?per_page=100" \
         --jq '.artifacts[] | select(.expired == false) | .name')"
     while IFS= read -r name; do
+        # Names come from the run (a fork's, on a pull request) and become directory names here.
+        if ! printf '%s' "$name" | grep -Eqx '[A-Za-z0-9._-]{1,200}' || [ "$name" = "." ] || [ "$name" = ".." ]; then
+            [ -z "$name" ] || echo "collect: skipping artifact with an unsafe name in run $run" >&2
+            continue
+        fi
         case "$name" in
             checklist-evidence-*)
                 gh run download "$run" --repo "$REPOSITORY" --name "$name" --dir "$DEST/evidence/${run}/${name}" \

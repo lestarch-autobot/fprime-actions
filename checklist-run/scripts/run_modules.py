@@ -89,7 +89,8 @@ def main(argv=None) -> int:
     print(f"checklists: {len(results) - len(failed)} written, {len(failed)} failed")
     for module in failed:
         print(f"::warning::checklist tool failed for {module}; see {module}/error.log in the artifact")
-    return 1 if failed else 0
+    # One module the tool fails on must not cost every other module its checklist.
+    return 1 if results and len(failed) == len(results) else 0
 
 
 if __name__ == "__main__":
