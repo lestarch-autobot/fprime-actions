@@ -36,6 +36,15 @@ inputs:
       'false' while the commit's other jobs are still running.
     required: false
     default: "false"
+  evidence-deployments:
+    description: >
+      Names of the deployments the run-for-record must have a build record of
+      (checklist-evidence 'name'), separated by commas or newlines.  When every
+      one has reported, a component no deployment instantiates is NO on row
+      5.2; while one is missing the row stays UNCHECKED and names it.  Safer
+      than evidence-complete, which trusts the caller.
+    required: false
+    default: ""
   evidence-complete:
     description: >
       If 'true', every deployment job of the commit has reported (the
@@ -74,6 +83,7 @@ runs:
         COMMIT: ${{ inputs.commit }}
         ONLY_WITH_CHECKLIST: ${{ inputs.only-with-checklist }}
         EVIDENCE_COMPLETE: ${{ inputs.evidence-complete }}
+        EVIDENCE_DEPLOYMENTS: ${{ inputs.evidence-deployments }}
         GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
       run: |
         set -euo pipefail
@@ -85,6 +95,10 @@ runs:
         [ -n "$SARIF" ] && ARGS+=(--sarif "$SARIF")
         [ "$ONLY_WITH_CHECKLIST" = "true" ] && ARGS+=(--only-with-checklist)
         [ "$EVIDENCE_COMPLETE" = "true" ] && ARGS+=(--evidence-complete)
+        while IFS= read -r name; do
+          name="$(echo "$name" | xargs)"
+          [ -n "$name" ] && ARGS+=(--evidence-deployment "$name")
+        done <<< "${EVIDENCE_DEPLOYMENTS//,/$'\n'}"
         python3 "${ACTION_PATH}/scripts/run_modules.py" --root . --dest "$OUT" \
           --modules-jsonl "${RUNNER_TEMP}/checklist-modules.jsonl" \
           --evidence "${EVIDENCE:-${RUNNER_TEMP}/checklist-no-evidence}" \
