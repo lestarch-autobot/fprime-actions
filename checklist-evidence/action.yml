@@ -10,6 +10,8 @@ inputs:
   kind:
     description: >
       What the job did: 'build' (compiled with -Werror: checklist 3.2; generated the auto-code: 2.17),
+      'autocode' (built another project in the checkout, e.g. a deployment or
+      test project: generated its auto-code, 2.17 only),
       'unit-tests' (ran the unit tests: 4.1, and 4.4 when they ran under
       AddressSanitizer with leak detection), 'coverage' (4.5), 'deployment'
       (built a topology: 5.2) or 'hardware' (ran a deployment on hardware: 5.3).
@@ -18,7 +20,7 @@ inputs:
     description: >
       Outcome of the step being recorded: steps.<id>.outcome ('success'
       passes; 'failure', 'cancelled' and 'skipped' fail).  Required by
-      'build', 'deployment' and 'hardware', which write no record without it;
+      'build', 'autocode', 'deployment' and 'hardware', which write no record without it;
       the other kinds read their results.
     required: false
     default: ""
@@ -27,7 +29,7 @@ inputs:
     required: false
     default: "."
   build-cache:
-    description: "'build' and 'unit-tests': the build cache directory the job built, relative to project"
+    description: "'build', 'autocode' and 'unit-tests': the build cache directory the job built, relative to project"
     required: false
     default: ""
   junit:
@@ -107,6 +109,9 @@ runs:
         case "$KIND" in
           build)
             "${TOOL[@]}" build --project "$PROJECT" --build-cache "$PROJECT/$BUILD_CACHE" \
+              --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
+          autocode)
+            "${TOOL[@]}" autocode --project "$PROJECT" --build-cache "$PROJECT/$BUILD_CACHE" \
               --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
           unit-tests)
             "${TOOL[@]}" unit-tests --project "$PROJECT" --build-cache "$PROJECT/$BUILD_CACHE" \
