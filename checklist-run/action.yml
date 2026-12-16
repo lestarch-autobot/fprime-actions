@@ -39,10 +39,11 @@ inputs:
   evidence-deployments:
     description: >
       Names of the deployments the run-for-record must have a build record of
-      (checklist-evidence 'name'), separated by commas or newlines.  When every
-      one has reported, a component no deployment instantiates is NO on row
-      5.2; while one is missing the row stays UNCHECKED and names it.  Safer
-      than evidence-complete, which trusts the caller.
+      (checklist-evidence 'name'), separated by commas or newlines.  Marks the
+      run-for-record: the builds have run, so a row none reported is NO, not
+      UNCHECKED.  A component no deployment instantiates is NO on row 5.2 (a
+      named deployment that did not report is named in the row), and an FPP
+      model no build reported auto-code for is NO on row 2.17.
     required: false
     default: ""
   evidence-complete:
