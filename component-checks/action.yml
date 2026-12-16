@@ -77,8 +77,9 @@ inputs:
     description: >
       Path (relative to working-directory) of the checklist config file
       holding coverage badge-tier thresholds and future reporting settings.
-      Checks-badge tiers use fixed cut-offs (platinum all pass, gold >= 90%,
-      silver >= 80%) and are not configurable here.  Defaults apply when the
+      Checks-badge tiers are fixed (gates over the filled checklist's rows,
+      or without one platinum all pass, gold >= 90%, silver >= 80%) and are
+      not configurable here.  Defaults apply when the
       file does not exist.
     required: false
     default: ".github/module-checklist.yml"

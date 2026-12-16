@@ -95,3 +95,74 @@ def checks_tier(passed: int, failed: int) -> str:
     if ratio >= 80.0:
         return "silver"
     return "bronze"
+
+
+#: Checklist sections a tier's gate owns, by item-id prefix; 5.2 (builds into
+#: a deployment) and 5.5 (CI passes) belong to silver.
+_SILVER_ROWS = ("1.", "2.", "3.")
+_SILVER_ITEMS = ("5.2", "5.5")
+_GOLD_ROWS = ("4.",)
+_HARDWARE_ITEM = "5.3"
+
+
+def checklist_tier(items: list) -> str:
+    """Grade a filled component checklist by gates; each tier needs the one below.
+
+    ``items`` are rows of fprime-auto-checklist's checklist.json reduced to
+    ``{"id", "status", "stale"}``.
+
+        * bronze:   a checklist is published
+        * silver:   no NO in requirements, design, implementation (1-3),
+                    in "builds into a deployment" (5.2) or in "CI passes" (5.5)
+        * gold:     no NO in unit testing (4), and no row UNCHECKED
+        * platinum: runs on hardware (5.3 YES, or N/A), no NO anywhere, and no row
+                    awaiting review (REVIEW) or STALE
+
+    N/A never counts against a tier.  An open row (UNCHECKED, REVIEW) is not a
+    failure: it caps the tier instead (UNCHECKED at silver, REVIEW at gold).
+    A status that is not one of the tool's words reads as UNCHECKED.
+    """
+    rows = {}
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        status = item.get("status")
+        if status not in ("YES", "NO", "N/A", "REVIEW", "UNCHECKED"):
+            status = "UNCHECKED"
+        rows[item["id"]] = (status, bool(item.get("stale")))
+    if not rows:
+        return "bronze"
+
+    def refused(prefixes: tuple, ids: tuple = ()) -> bool:
+        return any(
+            status == "NO" and (item_id.startswith(prefixes) or item_id in ids)
+            for item_id, (status, _stale) in rows.items()
+        )
+
+    statuses = [status for status, _stale in rows.values()]
+    if refused(_SILVER_ROWS, _SILVER_ITEMS):
+        return "bronze"
+    if refused(_GOLD_ROWS) or "UNCHECKED" in statuses:
+        return "silver"
+    if (
+        rows.get(_HARDWARE_ITEM, ("UNCHECKED", False))[0] not in ("YES", "N/A")
+        or "NO" in statuses
+        or "REVIEW" in statuses
+        or any(stale for _status, stale in rows.values())
+    ):
+        return "gold"
+    return "platinum"
+
+
+def checks_summary_tier(summary: dict) -> str:
+    """Tier of a module's published checks summary.
+
+    A summary that carries the rows of a filled checklist is graded by
+    :func:`checklist_tier`; one with check results only (no checklist tool
+    run) keeps the pass ratio of :func:`checks_tier`.
+    """
+    checklist = summary.get("checklist")
+    items = checklist.get("items") if isinstance(checklist, dict) else None
+    if isinstance(items, list) and items:
+        return checklist_tier(items)
+    return checks_tier(int(summary.get("passed", 0) or 0), int(summary.get("failed", 0) or 0))

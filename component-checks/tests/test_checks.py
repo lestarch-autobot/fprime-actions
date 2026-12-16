@@ -54,7 +54,7 @@ import check_topology_build  # noqa: E402
 import check_ut_artifacts  # noqa: E402
 import check_ut_include_dependencies  # noqa: E402
 import run_checks  # noqa: E402
-from _tiers import checks_tier  # noqa: E402
+from _tiers import checklist_tier, checks_summary_tier, checks_tier  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -388,6 +388,37 @@ def test_checks_tier() -> None:
     check("tier: none", checks_tier(0, 0) == "bronze")
 
 
+def _rows(**changed: str) -> list:
+    """A checklist with every row YES, except the ones given as ``i5_3="NO"``."""
+    rows = {"1.1": "YES", "2.1": "N/A", "3.37": "YES", "4.5": "YES", "5.2": "YES", "5.3": "YES", "5.4": "YES", "5.5": "YES"}
+    rows.update({key[1:].replace("_", "."): status for key, status in changed.items()})
+    return [{"id": item_id, "status": status, "stale": False} for item_id, status in rows.items()]
+
+
+def test_checklist_tier() -> None:
+    check("checklist tier: all rows hold", checklist_tier(_rows()) == "platinum")
+    check("checklist tier: no rows", checklist_tier([]) == "bronze")
+    for item in ("i1_1", "i2_1", "i3_37", "i5_2", "i5_5"):
+        check(f"checklist tier: NO in {item} is bronze", checklist_tier(_rows(**{item: "NO"})) == "bronze")
+    check("checklist tier: NO in unit testing is silver", checklist_tier(_rows(i4_5="NO")) == "silver")
+    check("checklist tier: UNCHECKED caps at silver", checklist_tier(_rows(i5_5="UNCHECKED")) == "silver")
+    check("checklist tier: unknown status reads UNCHECKED", checklist_tier(_rows(i1_1="PASSED")) == "silver")
+    check("checklist tier: REVIEW caps at gold", checklist_tier(_rows(i5_4="REVIEW")) == "gold")
+    check("checklist tier: no hardware run caps at gold", checklist_tier(_rows(i5_3="REVIEW")) == "gold")
+    check("checklist tier: hardware NO caps at gold", checklist_tier(_rows(i5_3="NO")) == "gold")
+    check("checklist tier: N/A never counts against a tier", checklist_tier(_rows(i5_3="N/A")) == "platinum")
+    check("checklist tier: close-out NO caps at gold", checklist_tier(_rows(i5_4="NO")) == "gold")
+    stale = _rows()
+    stale[0]["stale"] = True
+    check("checklist tier: STALE caps at gold", checklist_tier(stale) == "gold")
+    check("checklist tier: NO outranks UNCHECKED", checklist_tier(_rows(i1_1="NO", i5_5="UNCHECKED")) == "bronze")
+    check(
+        "checks summary: rows grade the badge, not the pass ratio",
+        checks_summary_tier({"passed": 1, "failed": 9, "checklist": {"items": _rows()}}) == "platinum",
+    )
+    check("checks summary: no checklist keeps the pass ratio", checks_summary_tier({"passed": 9, "failed": 1}) == "gold")
+
+
 _SDD_INTRO = "The component manages widget processing with start and stop commands plus telemetry reporting for operators."
 _SDD_PROSE = (
     "This section describes the behavior in detail including the handling of "
@@ -571,7 +602,11 @@ def test_run_checks_and_catalog() -> None:
                 {
                     "tool": {"version": "9.9"},
                     "summary": {"YES": 3, "NO": 1},
-                    "items": [],
+                    "items": [
+                        {"id": "1.1", "status": "YES", "notes": []},
+                        {"id": "4.5", "status": "NO", "notes": ["U5 fail"]},
+                        {"id": "5.4", "status": "YES", "notes": ["STALE: sources changed; re-review."]},
+                    ],
                     "checks": {
                         "U1": {"id": "U1", "category": "unit-testing", "status": "pass"},
                         "ZZ": {"id": "ZZ", "category": "not-a-category", "status": "pass"},
@@ -591,8 +626,18 @@ def test_run_checks_and_catalog() -> None:
         )
         check(
             "run_checks: tool row counts recorded",
-            published["checklist"] == {"rows": {"YES": 3, "NO": 1}, "tool_version": "9.9"},
+            published["checklist"]
+            == {
+                "rows": {"YES": 3, "NO": 1},
+                "tool_version": "9.9",
+                "items": [
+                    {"id": "1.1", "status": "YES", "stale": False},
+                    {"id": "4.5", "status": "NO", "stale": False},
+                    {"id": "5.4", "status": "YES", "stale": True},
+                ],
+            },
         )
+        check("run_checks: badge graded from the checklist rows", checks_summary_tier(published) == "silver")
         check(
             "run_checks: checklist published",
             (dest / "Svc" / "Widget" / "checklist" / "checklist.md").is_file()
@@ -706,6 +751,7 @@ def main() -> int:
         test_unit_testing_checks,
         test_build_level_checks_offline,
         test_checks_tier,
+        test_checklist_tier,
         test_sdd_grading,
         test_doxygen_mapping,
         test_run_checks_and_catalog,

@@ -92,6 +92,19 @@ baseline branch, and regenerates `index.html`/`catalog.json` so every module
 row gains a **Checks** badge (platinum: all pass; gold >= 90% pass;
 silver >= 80%; bronze below).
 
+When the filled checklist is published (`checklist: true`), the badge is
+graded from its rows by gates instead, each tier requiring the one below:
+
+| Tier | Gate |
+|---|---|
+| Bronze | A checklist is published |
+| Silver | No NO in requirements, design and implementation (sections 1-3), in "builds into a deployment" (5.2) or in "CI passes" (5.5) |
+| Gold | No NO in unit testing (section 4), and no row UNCHECKED |
+| Platinum | Runs on hardware (5.3), no NO anywhere, and no row awaiting review or STALE |
+
+N/A never counts against a tier. An open row is not a failure: UNCHECKED
+caps the badge at silver, REVIEW at gold.
+
 Results from the build-level checks (D6, I2, I4, U1, U4, U5, C1), run as
 earlier workflow steps with `--json-output`, can be merged in via the
 `extra-results` input.
@@ -111,7 +124,7 @@ permissions:
 | `baseline-branch-prefix` | `coverage`                     | Prefix applied to `<ref-name>` to form the baseline branch.    |
 | `checks-subdirectory`    | `checks`                       | Subdirectory under each module holding check results.          |
 | `extra-results`          | `""`                           | Newline-separated JSON-Lines result files to merge.            |
-| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge cut-offs are fixed: platinum all pass, gold >= 90%, silver >= 80%). |
+| `config-file`            | `.github/module-checklist.yml` | Checklist config file (coverage tier thresholds; Checks badge gates and cut-offs are fixed, see above). |
 
 ## Outputs
 

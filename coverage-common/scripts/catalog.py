@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 from _config import coverage_thresholds, load_config
 from _summary import Summary, Totals, load_summary
-from _tiers import SEVERITY_ORDER, TIERS, CoverageThresholds, checks_tier, codeql_tier, coverage_tier
+from _tiers import SEVERITY_ORDER, TIERS, CoverageThresholds, checks_summary_tier, codeql_tier, coverage_tier
 
 SCHEMA_VERSION = 6
 
@@ -294,10 +294,7 @@ class ModuleEntry:
         if agg is not None:
             tiers.append(codeql_tier(agg.get("worst")))
         if self.checks_summary is not None:
-            tiers.append(checks_tier(
-                int(self.checks_summary.get("passed", 0) or 0),
-                int(self.checks_summary.get("failed", 0) or 0),
-            ))
+            tiers.append(checks_summary_tier(self.checks_summary))
         tiers.append(self.sdd_tier)
         return TIERS[max(TIERS.index(t) for t in tiers)]
 
@@ -354,10 +351,7 @@ class Group:
             if m.checks_summary is None:
                 continue
             present = True
-            tier = checks_tier(
-                int(m.checks_summary.get("passed", 0) or 0),
-                int(m.checks_summary.get("failed", 0) or 0),
-            )
+            tier = checks_summary_tier(m.checks_summary)
             idx = TIERS.index(tier)
             if worst_idx is None or idx > worst_idx:
                 worst_idx = idx
@@ -428,7 +422,7 @@ def _checks_cell(entry: ModuleEntry) -> str:
     passed = int(summary.get("passed", 0) or 0)
     failed = int(summary.get("failed", 0) or 0)
     skipped = int(summary.get("skipped", 0) or 0)
-    tier = checks_tier(passed, failed)
+    tier = checks_summary_tier(summary)
     label = f"{passed}/{passed + failed + skipped} - {skipped} skipped"
     return f'{badge_html(tier)} <a href="{html.escape(entry.checks_report)}">{label}</a>'
 
@@ -561,7 +555,7 @@ def render_module_index_html(
         passed = int(entry.checks_summary.get("passed", 0) or 0)
         failed = int(entry.checks_summary.get("failed", 0) or 0)
         skipped = int(entry.checks_summary.get("skipped", 0) or 0)
-        tier = checks_tier(passed, failed)
+        tier = checks_summary_tier(entry.checks_summary)
         label = (
             f"{passed} passed / {skipped} skipped / {failed} failed / "
             f"{passed + failed + skipped} total"
@@ -724,7 +718,7 @@ def build_catalog(
                 "passed": passed,
                 "failed": failed,
                 "skipped": int(m.checks_summary.get("skipped", 0) or 0),
-                "tier": checks_tier(passed, failed),
+                "tier": checks_summary_tier(m.checks_summary),
                 "report": m.checks_report,
             }
         sdd_entry = None
