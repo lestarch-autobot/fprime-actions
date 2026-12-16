@@ -33,12 +33,16 @@ inputs:
     default: "false"
   max-age-hours:
     description: >
-      Runs created more than this many hours ago do not count (0: any age).
+      Runs started (or re-run) more than this many hours ago do not count (0:
+      any age).
       Keeps an earlier night's run of an unchanged commit from standing in
       for one that did not start tonight.
     required: false
     default: "0"
 outputs:
+  workflows:
+    description: "The workflow names that were checked, one per line"
+    value: ${{ steps.done.outputs.workflows }}
   done:
     description: "'true' when nothing listed is still running (and, with require-all, nothing is absent)"
     value: ${{ steps.done.outputs.done }}

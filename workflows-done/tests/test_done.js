@@ -19,4 +19,7 @@ const old = r('B', 'completed', 'workflow_dispatch', '2026-01-01T21:00:00Z');
 const now = r('A', 'completed', 'workflow_dispatch', '2026-01-02T21:00:00Z');
 assert(decide([old, now], ['A', 'B'], { requireAll: true }).done);
 assert(!decide([old, now], ['A', 'B'], { requireAll: true, since: '2026-01-02T09:00:00Z' }).done);
+// A re-run tonight counts as tonight's.
+const rerun = Object.assign({}, old, { run_started_at: '2026-01-02T22:00:00Z' });
+assert(decide([rerun, now], ['A', 'B'], { requireAll: true, since: '2026-01-02T09:00:00Z' }).done);
 console.log('ok');

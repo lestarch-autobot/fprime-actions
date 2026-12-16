@@ -31,14 +31,14 @@ function triggerList(text) {
 /**
  * runs: workflow runs of the commit ({name, status, event, created_at, head_repository}).
  * Returns {done, running, absent}: the latest run of each wanted workflow decides.  A workflow
- * with no run is ignored (it does not run for this commit) unless requireAll.  Runs created
+ * with no run is ignored (it does not run for this commit) unless requireAll.  Runs started
  * before `since` (ISO time) do not count: an earlier night's run of the same commit.
  */
 function decide(runs, wanted, { events = [], headRepository = '', requireAll = false, since = '' } = {}) {
   const latest = new Map();
   for (const run of runs) {
     if (!wanted.includes(run.name)) continue;
-    if (since && String(run.created_at) < since) continue;
+    if (since && String(run.run_started_at || run.created_at) < since) continue;
     if (events.length && !events.includes(run.event)) continue;
     if (headRepository && (!run.head_repository || run.head_repository.full_name !== headRepository)) continue;
     const seen = latest.get(run.name);
@@ -70,6 +70,7 @@ async function main({ github, context, core }) {
   const waiting = result.running.concat(env.REQUIRE_ALL === 'true' ? result.absent : []);
   if (!result.done) core.notice(`Waiting for ${waiting.length} workflow(s) of ${env.COMMIT.slice(0, 12)}: ${waiting.join(', ')}.`);
   core.setOutput('done', String(result.done));
+  core.setOutput('workflows', wanted.join('\n'));
   core.setOutput('waiting', waiting.join(', '));
 }
 
