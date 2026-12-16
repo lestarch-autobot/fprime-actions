@@ -45,6 +45,7 @@ from urllib.parse import quote
 from _config import coverage_thresholds, load_config
 from _summary import Summary, Totals, load_summary
 from _tiers import (
+    CHECKLIST_NOTE,
     GRADE_ORDER,
     GRADE_SUMMARIES,
     SEVERITY_ORDER,
@@ -214,17 +215,15 @@ def render_grades_html(*, ref: str, ref_type: str, commit: str, generated_at: st
         f'<div class="meta"><a href="index.html">\u2190 all modules</a> &middot; '
         f"{html.escape(ref_type)} <code>{html.escape(ref)}</code> "
         f"@ <code>{html.escape(commit[:12])}</code> &middot; generated {html.escape(generated_at)}</div>"
-        '<div class="welcome">A module earns a grade only when every graded category '
-        "meets that grade's bar, so its overall grade is the lowest of its category "
-        "grades. Each grade also requires the bars of the grades below it. "
-        "Categories marked \u201cnot graded yet\u201d are described but do not "
-        "affect any grade.</div>"
+        '<div class="welcome">A module\u2019s grade is the lowest of its category grades. '
+        "Categories marked \u201cnot graded yet\u201d do not affect it.</div>"
         "<h2>Grades</h2>"
         "<table><thead><tr><th>Grade</th><th>Meaning</th></tr></thead>"
         f"<tbody>{tier_rows}</tbody></table>"
         "<h2>Bars by category</h2>"
         f"<table><thead><tr><th>Category</th>{head}</tr></thead>"
         f"<tbody>{''.join(category_rows)}</tbody></table>"
+        f'<div class="welcome">{html.escape(CHECKLIST_NOTE)}</div>'
         "</body></html>\n"
     )
 
@@ -250,7 +249,7 @@ def load_sdd_summary(path: Path) -> Optional[dict]:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(doc, dict) or doc.get("artifact") != "sdd" or doc.get("tier") not in TIERS:
+    if not isinstance(doc, dict) or doc.get("artifact") != "sdd" or doc.get("tier") not in GRADE_ORDER:
         return None
     return doc
 
@@ -503,16 +502,24 @@ def _codeql_cell(entry: ModuleEntry) -> str:
     return f'{badge_html(tier, "static")} <a href="{html.escape(href)}">{label}</a>'
 
 
+def _count(value) -> int:
+    """A published count as an int; anything malformed reads as 0."""
+    try:
+        return max(int(value or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _checks_label(summary: dict) -> str:
     """Row counts of the filled checklist, or the check counts without one."""
     checklist = summary.get("checklist")
     rows = checklist.get("rows") if isinstance(checklist, dict) else None
     if isinstance(rows, dict) and checklist.get("items"):
-        counted = [(name, int(rows.get(name, 0) or 0)) for name in ("YES", "NO", "UNCHECKED", "REVIEW")]
+        counted = [(name, _count(rows.get(name))) for name in ("YES", "NO", "UNCHECKED", "REVIEW")]
         return ", ".join(f"{count} {name}" for name, count in counted if count or name == "YES")
-    passed = int(summary.get("passed", 0) or 0)
-    failed = int(summary.get("failed", 0) or 0)
-    skipped = int(summary.get("skipped", 0) or 0)
+    passed = _count(summary.get("passed"))
+    failed = _count(summary.get("failed"))
+    skipped = _count(summary.get("skipped"))
     return f"no checklist; checks {passed}/{passed + failed + skipped}"
 
 

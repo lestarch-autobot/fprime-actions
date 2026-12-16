@@ -422,6 +422,19 @@ def test_checklist_tier() -> None:
         checks_summary_tier({"passed": 1, "failed": 9, "checklist": {"items": _rows()}}) == "platinum",
     )
     check(
+        "checklist tier: statuses read in any case",
+        checklist_tier([*_rows(), {"id": "5.5", "status": "no"}]) == "ungraded",
+    )
+    import catalog
+
+    bad = {"passed": "x", "checklist": {"items": _rows(), "rows": {"YES": "x", "NO": None}}}
+    check("catalog: malformed counts read as 0", catalog._checks_label(bad) == "0 YES")
+    check("catalog: malformed check counts read as 0", catalog._checks_label({"passed": "x"}).endswith("0/0"))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "summary.json"
+        path.write_text(json.dumps({"artifact": "sdd", "tier": "ungraded"}))
+        check("catalog: an SDD summary cannot be ungraded", catalog.load_sdd_summary(path) is None)
+    check(
         "checks summary: no checklist is silver whatever the checks say",
         checks_summary_tier({"passed": 10, "failed": 0}) == "silver"
         and checks_summary_tier({"passed": 0, "failed": 10}) == "silver"
@@ -481,18 +494,27 @@ def test_sdd_grading() -> None:
     template = _sdd_doc(("## 1. Introduction", "TBD"), ("## 2. Design", "TODO: fill me"))
     graded = check_sdd.grade_sdd(template, th)
     check("sdd: placeholder-only template is bronze", graded["tier"] == "bronze", str(graded))
-    check("sdd: placeholder hits counted", graded["placeholder_hits"] == 3, str(graded))
+    check("sdd: placeholder hits counted", graded["placeholder_hits"] == 2, str(graded))
 
-    # Silver: not a template.  One short filled section is enough; no word count.
-    check("sdd: one short filled section is silver", tier(_sdd_doc(("## Notes", "Works."))) == "silver")
+    # Silver: has an introduction.  A short one is enough; no word count.
+    check("sdd: a short introduction is silver", tier(_sdd_doc(("## Introduction", "Works."))) == "silver")
+    check("sdd: an overview is an introduction", tier(_sdd_doc(("## 1. Overview", "Works."))) == "silver")
+    check("sdd: text under the title is an introduction", tier("# Svc::Widget\n\nWorks.\n\n## Notes\n\nx\n") == "silver")
     check(
-        "sdd: long prose without intro and design stays silver",
-        tier(_sdd_doc(("## Notes", " ".join([_SDD_TEXT] * 100)))) == "silver",
+        "sdd: an unfilled introduction heading is not replaced by title text",
+        tier("# Svc::Widget\n\nWorks.\n\n## Introduction\n\nTBD\n") == "bronze",
+    )
+    check(
+        "sdd: long prose without an introduction stays bronze",
+        tier(_sdd_doc(("## Notes", " ".join([_SDD_TEXT] * 100)))) == "bronze",
     )
     check(
         "sdd: ordinary words are not placeholders",
-        tier(_sdd_doc(("## Notes", "The CRC is written as a placeholder; fill in the member."))) == "silver",
+        tier(_sdd_doc(("## Introduction", "A placeholder CRC; fill in the member. This needs to be done."))) == "silver",
     )
+    check("sdd: lower-case tbd is a placeholder", tier(_sdd_doc(("## Introduction", "tbd"))) == "bronze")
+    commented = "# Title\n\n## Introduction\n\n<!-- Describe the\ncomponent -->\n\n## Design\n\n<!-- x -->\n\n| | |\n|---|---|\n| | |\n"
+    check("sdd: a template of comments and empty tables is bronze", tier(commented) == "bronze")
 
     # Gold: intro + design + port table; requirements and ground tables may be missing.
     gold = _sdd_doc(("## 1. Introduction", _SDD_TEXT), ("## 2. Design", "### 2.1 Ports\n\n" + _PORT_TABLE))
@@ -504,7 +526,35 @@ def test_sdd_grading() -> None:
         "requirements table" in graded["missing"] and "idiosyncrasies table" in graded["missing"],
         str(graded),
     )
-    check("sdd: no intro is silver", tier(_sdd_doc(("## Design", "### Ports\n\n" + _PORT_TABLE))) == "silver")
+    check("sdd: no intro is bronze", tier(_sdd_doc(("## Design", "### Ports\n\n" + _PORT_TABLE))) == "bronze")
+    check(
+        "sdd: the title is not the design section",
+        tier("# Widget Software Design Document\n\n## Overview\n\nhi\n", with_model=False) == "silver",
+    )
+    check(
+        "sdd: a filled Design Notes does not mask an unwritten Design",
+        tier(_sdd_doc(("## Overview", "hi"), ("## Design", "TODO"), ("## Design Notes", "text")), with_model=False)
+        == "silver",
+    )
+    for header in ("| OS | Support |", "| Requirement | Supports |", "| Architecture | Reported |"):
+        doc = _sdd_doc(("## Overview", "hi"), ("## Design", header + "\n| --- | --- |\n| a | b |"))
+        check(f"sdd: {header} is not a port table", tier(doc) == "silver")
+    short_divider = gold.replace("| --- | --- |", "|:-:|--|")
+    check("sdd: short table dividers are tables", tier(short_divider) == "gold")
+    inline_fence = gold.replace(_SDD_TEXT, "```inline```")
+    check("sdd: a one-line code span does not open a fence", tier(inline_fence) == "gold")
+
+    def ports_of(fpp: str) -> bool:
+        parsed = _fpp.FppModel()
+        _fpp.parse_fpp_text(fpp, parsed)
+        return parsed.component_has_ports
+
+    check("fpp: interface ports are not component ports", not ports_of("interface I { sync input port a: P }"))
+    check("fpp: component port", ports_of("passive component C { output port a: P }"))
+    check("fpp: imported interface declares ports", ports_of("passive component C {\n import Time\n}"))
+    check("fpp: component without ports", not ports_of("passive component C { event E() severity activity low }"))
+    page = check_sdd.render_page("Os", graded, ref="r", commit="c", generated_at="t", subdirectory="docs/sdd")
+    check("sdd page: link depth follows the subdirectory", 'href="../../../grades.html#sdd-gold"' in page)
     check(
         "sdd: design filled only by a subsection counts",
         tier(_sdd_doc(("## Overview", _SDD_TEXT), ("## Design", "### Ports\n\n" + _PORT_TABLE))) == "gold",
@@ -518,7 +568,7 @@ def test_sdd_grading() -> None:
     check("sdd: no port table needed without a model", tier(no_ports, with_model=False) == "gold")
     check(
         "sdd: a table inside a code fence is not a table",
-        tier(no_ports.replace(_SDD_TEXT + "\n", "```\n" + _PORT_TABLE + "\n```\n")) == "silver",
+        tier(no_ports.replace("## 2. Design\n\n" + _SDD_TEXT, "## 2. Design\n\n```\n" + _PORT_TABLE + "\n```")) == "silver",
     )
 
     # Platinum: all sections, all tables, idiosyncrasies table even when empty.

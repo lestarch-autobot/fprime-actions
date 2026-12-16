@@ -93,41 +93,43 @@ row gains a **Checklist** badge.
 
 ## Grades
 
-A module's grade is the lowest tier of its graded categories, and each tier
-also requires the bars of the tiers below it. The generated `grades.html`
-appendix page holds this table; every badge on the pages links to its cell.
+A module's grade is the lowest of its category grades. The generated
+`grades.html` appendix page holds this table; every badge on the pages
+links to its cell. `-` means nothing is required.
 
 | Category | Bronze | Silver | Gold | Platinum |
 |---|---|---|---|---|
-| Build and CI | Compiles and CI passes | as bronze | as bronze | as bronze |
-| Unit test coverage (line) | nothing required | unit tests exist; >= 80% | >= 90% | >= 95% |
-| SDD (`docs/sdd.md`) | nothing required | not a template: at least one filled section | introduction and design sections filled; port table present | every section filled; every table present, including an idiosyncrasies table (may be empty) |
-| Static analysis | nothing required | nothing required | no high severity finding | no findings |
-| Checklist | nothing required | nothing required | published; no NO and no UNCHECKED in the critical rows | no row NO, UNCHECKED, awaiting review or STALE; runs on hardware |
-| Integration tests (not graded yet) | - | - | at least one exercises the component | all pass |
-| Integration test coverage (not graded yet) | - | - | - | high line coverage |
+| Build and CI | Builds, passes CI | Builds, passes CI | Builds, passes CI | Builds, passes CI |
+| Unit test coverage | - | UT coverage >= 80% | UT coverage >= 90% | UT coverage >= 95% |
+| SDD (`docs/sdd.md`) | - | Has an introduction | Introduction, design section, port table | All sections, all tables |
+| Static analysis | - | - | No high severity findings | No findings |
+| Checklist | - | - | Published; no critical row NO or UNCHECKED | No row NO, UNCHECKED, in review or stale; runs on hardware |
+| Integration tests (not graded yet) | - | - | Has integration tests | All pass |
+| Integration test coverage (not graded yet) | - | - | - | High coverage |
 
 * **Ungraded** sits below bronze: "CI passes" (5.5) is answered NO.
-* **Coverage** cut-offs come from `coverage.tiers` in the config file. A
-  module with no unit test coverage is bronze.
+* **Coverage** is line coverage; cut-offs come from `coverage.tiers` in the
+  config file.
 * **Checklist** is graded from the rows of the filled checklist
   (`checklist: true`). The critical rows are requirements (section 1),
   design (2), unit testing (4, which holds the leak check), "builds into a
-  deployment" (5.2) and "CI passes" (5.5); any other row may be NO at gold.
-  Platinum needs the hardware run (5.3) answered YES, or N/A by a recorded
-  human decision; N/A otherwise never counts against a tier. A module with
-  no filled checklist cannot pass silver, whatever its check results.
+  deployment" (5.2) and "CI passes" (5.5). Platinum needs the hardware run
+  (5.3) answered YES, or N/A by a recorded human decision; N/A otherwise
+  never counts against a tier. A module with no filled checklist is capped
+  at silver.
 * **SDD** is graded from structure, never from word counts. A section is
   filled when it or a subsection holds any content (text, a table, a
-  diagram) and no TBD/TODO marker. At gold the port table is required when
-  the FPP model declares ports; requirements and the ground interface
-  tables may be missing. Platinum requires the sections `Introduction`,
-  `Requirements`, `Design`, `Ground Interface`, `Example Uses`,
-  `Idiosyncrasies` and `Tests` (override with `sdd.sections` in the config
-  file), a requirements table, and a table for each interface kind the
-  model declares.
+  diagram) and no TBD/TODO marker; HTML comments are not content. The
+  introduction is the section headed "Introduction" or "Overview", or else
+  the text directly under the document title. The port table is required
+  when the component declares ports. Platinum requires the sections
+  `Introduction`, `Requirements`, `Design`, `Ground Interface`,
+  `Example Uses`, `Idiosyncrasies` and `Tests` (override with
+  `sdd.sections` in the config file), a requirements table, a table for
+  each interface kind the model declares, and an idiosyncrasies table,
+  which may be empty.
 * **Integration tests and their coverage** are published and shown, but do
-  not affect any grade until their bars are enabled.
+  not affect any grade.
 
 Results from the build-level checks (D6, I2, I4, U1, U4, U5, C1), run as
 earlier workflow steps with `--json-output`, can be merged in via the

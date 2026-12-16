@@ -116,7 +116,7 @@ def checklist_tier(items: list | None) -> str:
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             continue
-        status = item.get("status")
+        status = str(item.get("status", "")).strip().upper()
         if status not in ("YES", "NO", "N/A", "REVIEW", "UNCHECKED"):
             status = "UNCHECKED"
         rows[item["id"]] = (status, bool(item.get("stale")), item.get("kind"))
@@ -173,30 +173,30 @@ GRADE_SUMMARIES = {
 }
 
 
+#: Shown under the table: which checklist rows are critical.
+CHECKLIST_NOTE = (
+    "Critical checklist rows: requirements (1), design (2), unit testing (4), "
+    "built into a deployment (5.2), CI passes (5.5)."
+)
+
+
 def grade_table(thresholds: CoverageThresholds) -> list:
-    """Rows of the grade description table: (key, title, enabled, bars by tier)."""
-    same = "As bronze"
+    """Rows of the grade description table: (key, title, enabled, bars by tier).
+
+    A bar of "-" means the category requires nothing at that grade.
+    """
+    build = "Builds, passes CI"
     return [
-        (
-            "build",
-            "Build and CI",
-            True,
-            {
-                "bronze": 'Compiles and CI passes; "CI passes" (5.5) answered NO is Ungraded',
-                "silver": same,
-                "gold": same,
-                "platinum": same,
-            },
-        ),
+        ("build", "Build and CI", True, {"bronze": build, "silver": build, "gold": build, "platinum": build}),
         (
             "ut",
             "Unit test coverage",
             True,
             {
-                "bronze": "Nothing required",
-                "silver": f"Unit tests exist; line coverage at least {thresholds.silver:g}%",
-                "gold": f"Line coverage at least {thresholds.gold:g}%",
-                "platinum": f"Line coverage at least {thresholds.platinum:g}%",
+                "bronze": "-",
+                "silver": f"UT coverage \u2265 {thresholds.silver:g}%",
+                "gold": f"UT coverage \u2265 {thresholds.gold:g}%",
+                "platinum": f"UT coverage \u2265 {thresholds.platinum:g}%",
             },
         ),
         (
@@ -204,17 +204,10 @@ def grade_table(thresholds: CoverageThresholds) -> list:
             "Software Description Document",
             True,
             {
-                "bronze": "Nothing required (no SDD, or an unfilled template)",
-                "silver": "Not a template: at least one section is filled and free of placeholders",
-                "gold": (
-                    "Introduction and design sections are filled, and the port table is present. "
-                    "Requirements and the ground interface tables may be missing"
-                ),
-                "platinum": (
-                    "Every section is filled and every table is present: requirements, ports, "
-                    "a table for each interface kind the model declares, and an "
-                    "idiosyncrasies table, which may be empty"
-                ),
+                "bronze": "-",
+                "silver": "Has an introduction",
+                "gold": "Introduction, design section, port table",
+                "platinum": "All sections, all tables",
             },
         ),
         (
@@ -222,9 +215,9 @@ def grade_table(thresholds: CoverageThresholds) -> list:
             "Static analysis",
             True,
             {
-                "bronze": "Nothing required",
-                "silver": "Nothing required",
-                "gold": "No high severity finding; medium and low findings are allowed",
+                "bronze": "-",
+                "silver": "-",
+                "gold": "No high severity findings",
                 "platinum": "No findings",
             },
         ),
@@ -233,40 +226,22 @@ def grade_table(thresholds: CoverageThresholds) -> list:
             "Component development checklist",
             True,
             {
-                "bronze": "Nothing required",
-                "silver": "Nothing required",
-                "gold": (
-                    "A checklist is published. No NO and no UNCHECKED in the critical rows: "
-                    "requirements (1), design (2), unit testing (4, including the leak check), "
-                    "builds into a deployment (5.2) and CI passes (5.5). "
-                    "Other rows may be NO"
-                ),
-                "platinum": (
-                    "No row is NO, UNCHECKED, awaiting review or stale, and the deployment runs "
-                    "on hardware (5.3 is YES, or N/A by a recorded human decision)"
-                ),
+                "bronze": "-",
+                "silver": "-",
+                "gold": "Published; no critical row NO or UNCHECKED",
+                "platinum": "No row NO, UNCHECKED, in review or stale; runs on hardware",
             },
         ),
         (
             "int-tests",
             "Integration tests",
             False,
-            {
-                "bronze": "Nothing required",
-                "silver": "Nothing required",
-                "gold": "At least one integration test exercises the component",
-                "platinum": "All integration tests pass",
-            },
+            {"bronze": "-", "silver": "-", "gold": "Has integration tests", "platinum": "All pass"},
         ),
         (
             "int",
             "Integration test coverage",
             False,
-            {
-                "bronze": "Nothing required",
-                "silver": "Nothing required",
-                "gold": "Nothing required",
-                "platinum": "High integration test line coverage (bar not set)",
-            },
+            {"bronze": "-", "silver": "-", "gold": "-", "platinum": "High coverage"},
         ),
     ]

@@ -423,7 +423,8 @@ def test_catalog_groups_and_rollup():
                 assert f'id="{category}-{tier}"' in grades, (category, tier)
         for tier in ("platinum", "gold", "silver", "bronze", "ungraded"):
             assert f'<tr id="{tier}">' in grades
-        assert "at least 80%" in grades and "at least 95%" in grades
+        assert "UT coverage \u2265 80%" in grades and "UT coverage \u2265 95%" in grades
+        assert "As bronze" not in grades and "Nothing required" not in grades
         assert grades.count("(not graded yet)") == 2
         assert "badge-platinum" in index_html
         assert "badge-bronze" in index_html
