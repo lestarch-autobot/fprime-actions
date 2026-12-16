@@ -10,7 +10,10 @@ inputs:
     description: "Commit whose runs are read"
     required: true
   workflows:
-    description: "Workflow names, one per line.  Empty: the workflow_run list of the calling workflow file"
+    description: >
+      Workflow names, one per line.  Empty: the workflow_run list of the
+      calling workflow file, which must be a block list ('- "Name"' lines)
+      or a one-line [ ... ] list of names without commas or ' #'.
     required: false
     default: ""
   events:
@@ -28,7 +31,18 @@ inputs:
       for (path filters keep it from running on some pull requests).
     required: false
     default: "false"
+  max-age-hours:
+    description: >
+      Runs started (or re-run) more than this many hours ago do not count (0:
+      any age).
+      Keeps an earlier night's run of an unchanged commit from standing in
+      for one that did not start tonight.
+    required: false
+    default: "0"
 outputs:
+  workflows:
+    description: "The workflow names that were checked, one per line"
+    value: ${{ steps.done.outputs.workflows }}
   done:
     description: "'true' when nothing listed is still running (and, with require-all, nothing is absent)"
     value: ${{ steps.done.outputs.done }}
@@ -48,6 +62,7 @@ runs:
         EVENTS: ${{ inputs.events }}
         HEAD_REPOSITORY: ${{ inputs.head-repository }}
         REQUIRE_ALL: ${{ inputs.require-all }}
+        MAX_AGE_HOURS: ${{ inputs.max-age-hours }}
       with:
         script: |
           const { main } = require(`${process.env.ACTION_PATH}/done.js`);

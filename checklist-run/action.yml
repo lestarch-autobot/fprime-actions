@@ -36,6 +36,21 @@ inputs:
       'false' while the commit's other jobs are still running.
     required: false
     default: "false"
+  ci-events:
+    description: >
+      Triggering events, comma separated, whose workflow runs decide
+      row 5.5, e.g. "push,workflow_dispatch" when CI is started by
+      pushes and one dispatcher.  Empty: every event but workflow_run.  A
+      check another repository's run posted on the commit always counts.
+    required: false
+    default: ""
+  ci-workflows:
+    description: >
+      Names of the workflows, one per line, that are the commit's CI for
+      row 5.5: only they count, and one with no run of the commit is
+      a NO.  Empty: every workflow that ran.
+    required: false
+    default: ""
   evidence-deployments:
     description: >
       Names of the deployments the run-for-record must have a build record of
@@ -86,6 +101,8 @@ runs:
         EVIDENCE_COMPLETE: ${{ inputs.evidence-complete }}
         EVIDENCE_DEPLOYMENTS: ${{ inputs.evidence-deployments }}
         GITHUB_TOKEN: ${{ inputs.ci-status == 'true' && github.token || '' }}
+        FPRIME_CHECKLIST_CI_EVENTS: ${{ inputs.ci-events }}
+        FPRIME_CHECKLIST_CI_WORKFLOWS: ${{ inputs.ci-workflows }}
       run: |
         set -euo pipefail
         OUT="${RUNNER_TEMP}/checklist-results"
