@@ -103,7 +103,7 @@ links to its cell. `-` means nothing is required.
 | Unit test coverage | - | UT coverage >= 80% | UT coverage >= 90% | UT coverage >= 95% |
 | SDD (`docs/sdd.md`) | - | Has an introduction | Introduction, design section, port table | All sections, all tables |
 | Static analysis | - | - | No high severity findings | No findings |
-| Checklist | - | - | Published; no critical row NO or UNCHECKED | No row NO, UNCHECKED, in review or stale; runs on hardware |
+| Checklist | - | - | No NO nor UNCHECKED in critical rows | No NO nor UNCHECKED rows; runs on hardware |
 | Integration tests (not graded yet) | - | - | Has integration tests | All pass |
 | Integration test coverage (not graded yet) | - | - | - | High coverage |
 
@@ -114,8 +114,8 @@ links to its cell. `-` means nothing is required.
   (`checklist: true`). The critical rows are requirements (section 1),
   design (2), unit testing (4, which holds the leak check), "builds into a
   deployment" (5.2) and "CI passes" (5.5). Platinum needs the hardware run
-  (5.3) answered YES, or N/A by a recorded human decision; N/A otherwise
-  never counts against a tier. A module with no filled checklist is capped
+  (5.3) answered YES, or N/A by a recorded human decision, and no row in
+  review or stale; N/A otherwise never counts against a tier. A module with no filled checklist is capped
   at silver.
 * **SDD** is graded from structure, never from word counts. A section is
   filled when it or a subsection holds any content (text, a table, a

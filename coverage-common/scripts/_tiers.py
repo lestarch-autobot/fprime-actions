@@ -173,11 +173,15 @@ GRADE_SUMMARIES = {
 }
 
 
-#: Shown under the table: which checklist rows are critical.
-CHECKLIST_NOTE = (
-    "Critical checklist rows: requirements (1), design (2), unit testing (4), "
-    "built into a deployment (5.2), CI passes (5.5)."
+#: Checklist rows a gold component may not leave NO or UNCHECKED.
+CRITICAL_ROWS = (
+    ("1.x", "Requirements"),
+    ("2.x", "Design"),
+    ("4.x", "Unit testing"),
+    ("5.2", "Built into a deployment"),
+    ("5.5", "CI passes"),
 )
+CHECKLIST_NOTE = "Platinum also needs no row in review or stale."
 
 
 def grade_table(thresholds: CoverageThresholds) -> list:
@@ -228,8 +232,8 @@ def grade_table(thresholds: CoverageThresholds) -> list:
             {
                 "bronze": "-",
                 "silver": "-",
-                "gold": "Published; no critical row NO or UNCHECKED",
-                "platinum": "No row NO, UNCHECKED, in review or stale; runs on hardware",
+                "gold": "No NO nor UNCHECKED in critical rows",
+                "platinum": "No NO nor UNCHECKED rows; runs on hardware",
             },
         ),
         (

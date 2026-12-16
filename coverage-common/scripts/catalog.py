@@ -46,6 +46,7 @@ from _config import coverage_thresholds, load_config
 from _summary import Summary, Totals, load_summary
 from _tiers import (
     CHECKLIST_NOTE,
+    CRITICAL_ROWS,
     GRADE_ORDER,
     GRADE_SUMMARIES,
     SEVERITY_ORDER,
@@ -186,6 +187,8 @@ table { min-width: 0; width: 100%; max-width: 80rem; }
 table td, table th { vertical-align: top; }
 td:target, tr:target > td, th:target { background: #ddf4ff; }
 .disabled { color: #6e7781; }
+table.narrow { width: auto; min-width: 20rem; }
+.welcome { margin-top: 0.75rem; }
 h2 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem 0; }
 """
 )
@@ -206,6 +209,9 @@ def render_grades_html(*, ref: str, ref_type: str, commit: str, generated_at: st
         )
         css = "" if enabled else ' class="disabled"'
         category_rows.append(f'<tr id="{key}"{css}><td>{html.escape(title)}{note}</td>{cells}</tr>')
+    critical_rows = "".join(
+        f"<tr><td>{html.escape(row)}</td><td>{html.escape(what)}</td></tr>" for row, what in CRITICAL_ROWS
+    )
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
@@ -223,6 +229,9 @@ def render_grades_html(*, ref: str, ref_type: str, commit: str, generated_at: st
         "<h2>Bars by category</h2>"
         f"<table><thead><tr><th>Category</th>{head}</tr></thead>"
         f"<tbody>{''.join(category_rows)}</tbody></table>"
+        '<h2 id="critical-rows">Critical checklist rows</h2>'
+        '<table class="narrow"><thead><tr><th>Row</th><th>Checks</th></tr></thead>'
+        f"<tbody>{critical_rows}</tbody></table>"
         f'<div class="welcome">{html.escape(CHECKLIST_NOTE)}</div>'
         "</body></html>\n"
     )
