@@ -2,7 +2,8 @@ name: "F´ checklist evidence (collect)"
 description: >
   Download, from every workflow run of one commit, the artifacts the
   checklist actions upload: checklist-evidence-* (checklist-evidence),
-  checklist-results (checklist-run) and checklist-scan (clang-tidy-scan).
+  checklist-results (checklist-run) and checklist-scan, checklist-scan-*
+  (clang-tidy-scan, one per platform; several are joined into one file).
   A run that belongs to another commit than the one it reports on (started
   by workflow_run or workflow_dispatch) uploads its records as
   checklist-evidence-relay-<commit>; those are collected too.
@@ -31,7 +32,8 @@ inputs:
       Whitespace-separated rule ids.  When the feed artifacts and a scan are
       both found, the feed's findings for these rules are added to the scan
       (see clang-tidy-scan); the 'sarif' output is then the merged file.
-      Needs fprime-auto-checklist installed (checklist-setup).
+      Needs fprime-auto-checklist installed (checklist-setup), as does
+      joining the scans of several platforms.
     required: false
     default: ""
 outputs:
@@ -42,7 +44,7 @@ outputs:
     description: "Directory of the newest checklist-results artifact (empty directory when none)"
     value: ${{ steps.collect.outputs.dir }}/results
   sarif:
-    description: "Path of the newest scan's SARIF file, or empty"
+    description: "Path of the newest scan's SARIF file (the scans of every platform joined), or empty"
     value: ${{ steps.collect.outputs.sarif }}
 runs:
   using: "composite"
@@ -64,7 +66,17 @@ runs:
         rm -rf "$DIR"
         bash "${ACTION_PATH}/scripts/collect.sh" "$GITHUB_REPOSITORY" "$COMMIT" "$DIR" "$EVENTS" "$HEAD_REPOSITORY" "$FEED_PREFIX"
         echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+        # One scan per platform; several are joined, and none is used if they cannot all be.
         SARIF="$DIR/scan/checklist.sarif"
+        SCANS=()
+        while IFS= read -r file; do SCANS+=(--sarif "$file"); done \
+          < <(find "$DIR/scan" -mindepth 2 -maxdepth 2 -name checklist.sarif | sort)
+        if [ "${#SCANS[@]}" -eq 2 ]; then
+          cp "${SCANS[1]}" "$SARIF"
+        elif [ "${#SCANS[@]}" -gt 2 ]; then
+          python3 -m fprime_auto_checklist union-sarif "${SCANS[@]}" -o "$SARIF" \
+            || { rm -f "$SARIF"; echo "::warning::The scans could not be joined; the static-analysis rows are left unchecked."; }
+        fi
         if [ -f "$SARIF" ] && [ -n "$FEED_RULES" ] && [ -n "$(find "$DIR/feed" -name '*.sarif' -print -quit)" ]; then
           ARGS=()
           for rule in $FEED_RULES; do ARGS+=(--feed-rule "$rule"); done

@@ -4,7 +4,8 @@ description: >
   checks) over every translation unit of a build, and publish the findings
   the way other static analysis is published: a job summary, a SARIF
   artifact, and code-scanning alerts.  Run it after a build in a job that
-  already has one; the scan itself takes about a minute on a hosted runner.
+  already has one (Linux or macOS); the scan itself takes about a minute on
+  a hosted Linux runner.
   Findings of another engine (e.g. CodeQL) can be fed in for named rules.
 inputs:
   project:
@@ -37,7 +38,10 @@ inputs:
     required: false
     default: ""
   artifact-name:
-    description: "Name of the uploaded SARIF artifact"
+    description: >
+      Name of the uploaded SARIF artifact.  checklist-collect reads
+      'checklist-scan' and every 'checklist-scan-*' of a run and joins them,
+      so a second platform's scan is named e.g. 'checklist-scan-macos'.
     required: false
     default: "checklist-scan"
   tool-version:
@@ -82,8 +86,9 @@ runs:
           ARGS+=(--feed-sarif "$FEED_SARIF")
           for rule in $FEED_RULES; do ARGS+=(--feed-rule "$rule"); done
         fi
+        JOBS="$(getconf _NPROCESSORS_ONLN)"
         python3 -m fprime_auto_checklist scan --project . \
-          --clang-tidy "$CLANG_TIDY" --tidy-plugin "$PLUGIN" --jobs "$(nproc)" \
+          --clang-tidy "$CLANG_TIDY" --tidy-plugin "$PLUGIN" --jobs "$JOBS" \
           --work-dir "${RUNNER_TEMP}/checklist-scan-work" \
           -o "$OUT/checklist.sarif" --markdown "$OUT/scan.md" "${ARGS[@]}"
         cat "$OUT/scan.md" >> "$GITHUB_STEP_SUMMARY"
