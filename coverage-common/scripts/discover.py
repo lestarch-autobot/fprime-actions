@@ -19,6 +19,11 @@ Output: one record per discovered module on stdout, JSON-Lines format::
     {"path": "Drv/LinuxGpio", "has_ut": false, "has_cpp": true}
 
 Use the ``--with-ut-only`` flag to filter to modules with unit tests.
+
+Directories named under ``modules.exclude`` in the repository's
+``.github/module-checklist.yml`` are left out, with everything below them:
+test projects and build-system fixtures whose runs are evidence for the
+components they exercise but which are not components to report on.
 """
 
 from __future__ import annotations
@@ -28,6 +33,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+from _config import DEFAULT_CONFIG_PATH, excluded_paths, load_config
 
 MODULE_RE = re.compile(r"^\s*register_fprime_(module|library)\s*\(", re.MULTILINE)
 UT_RE = re.compile(r"^\s*register_fprime_ut\s*\(", re.MULTILINE)
@@ -62,10 +69,16 @@ def _module_has_cpp(root: Path, module: str, module_paths: list[str]) -> bool:
     return False
 
 
-def discover(root: Path):
+def is_excluded(path: str, exclude: list[str]) -> bool:
+    return any(path == e or path.startswith(e + "/") for e in exclude)
+
+
+def discover(root: Path, exclude: list[str] | None = None):
     """Yield (relative_module_path, has_ut, has_cpp) for each module under ``root``.
 
     The relative path uses POSIX separators (``/``) regardless of host OS.
+    Modules at or below a path of ``exclude`` are not yielded; they still own
+    their files, so those are not counted for an enclosing module.
     """
     modules: list[tuple[str, bool]] = []
     for cmake in sorted(root.rglob("CMakeLists.txt")):
@@ -80,6 +93,8 @@ def discover(root: Path):
         modules.append((rel.as_posix(), has_ut))
     module_paths = [path for path, _ in modules]
     for path, has_ut in modules:
+        if is_excluded(path, exclude or []):
+            continue
         yield path, has_ut, _module_has_cpp(root, path, module_paths)
 
 
@@ -102,6 +117,12 @@ def main(argv=None) -> int:
         help="Also emit modules with no hand-written C/C++ source "
         "(types/ports-only modules); excluded by default",
     )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=f"Checklist config naming modules.exclude (default: <root>/{DEFAULT_CONFIG_PATH})",
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -111,7 +132,8 @@ def main(argv=None) -> int:
 
     count = 0
     skipped = 0
-    for path, has_ut, has_cpp in discover(root):
+    exclude = excluded_paths(load_config(args.config or root / DEFAULT_CONFIG_PATH))
+    for path, has_ut, has_cpp in discover(root, exclude):
         if args.with_ut_only and not has_ut:
             continue
         if not has_cpp and not args.include_autocoder_only:
@@ -122,7 +144,9 @@ def main(argv=None) -> int:
 
     print(
         f"discover: found {count} modules under {root}"
-        f" ({skipped} autocoder-only module(s) excluded)",
+        f" ({skipped} autocoder-only module(s) excluded"
+        + (f"; not listed, by config: {', '.join(exclude)}" if exclude else "")
+        + ")",
         file=sys.stderr,
     )
     return 0
