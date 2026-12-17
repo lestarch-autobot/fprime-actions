@@ -36,6 +36,7 @@ import argparse
 import datetime as dt
 import html
 import json
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -939,6 +940,36 @@ def build_catalog(
     }
 
 
+def prune_unlisted_modules(dest: Path, listed: set[str], artifact_subdirs: list[str]) -> list[str]:
+    """Remove what was published for a module the list no longer names; return those modules.
+
+    A published module is a directory with a ``summary.json`` in one of ``artifact_subdirs``.
+    Only its ``index.html`` and those subdirectories go: a listed module nested below it stays.
+    """
+    names = set(artifact_subdirs)
+    stale = set()
+    for summary in dest.rglob("summary.json"):
+        relative = summary.relative_to(dest).parts
+        if ".git" in relative or len(relative) < 3 or relative[-2] not in names:
+            continue
+        module = "/".join(relative[:-2])
+        if module not in listed and not any(part in names for part in relative[:-2]):
+            stale.add(module)
+    for module in stale:
+        directory = dest / module
+        for name in names:
+            if (directory / name).is_dir():
+                shutil.rmtree(directory / name)
+        (directory / "index.html").unlink(missing_ok=True)
+        while directory != dest:
+            try:
+                directory.rmdir()  # only when nothing else is left in it
+            except OSError:
+                break
+            directory = directory.parent
+    return sorted(stale)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1098,6 +1129,15 @@ def main(argv=None) -> int:
                 ),
                 encoding="utf-8",
             )
+
+    if entries:  # an empty list is a failed discovery, not a project without modules
+        pruned = prune_unlisted_modules(
+            dest,
+            {entry.path for entry in entries},
+            [d for d in (subdir, int_subdir, checks_subdir, sdd_subdir, "checklist", "static-analysis", *check_subdirs) if d],
+        )
+        if pruned:
+            print(f"catalog: removed {len(pruned)} module(s) no longer listed", file=sys.stderr)
 
     overall_dir = dest / subdir if subdir else dest
     overall_summary = load_summary(overall_dir / "summary.json")
