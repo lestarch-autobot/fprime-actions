@@ -731,6 +731,20 @@ def test_run_checks_and_catalog() -> None:
                         {"id": "4.5", "status": "NO", "notes": ["U5 fail"]},
                         {"id": "5.4", "status": "YES", "kind": "review", "notes": ["STALE: sources changed; re-review."]},
                     ],
+                    "codeql": {
+                        "ran": True,
+                        "tool": "clang-tidy",
+                        "autocode_findings": 4,
+                        "suppressed": {"cpp/x": [{"file": "a.cpp", "line": 1}]},
+                        "findings": {
+                            "cpp/fprime/a": [],
+                            "cpp/fprime/b": [
+                                {"rule": "cpp/fprime/b", "file": "Svc/Widget/W.cpp", "line": 7, "message": "<bad>"},
+                                {"rule": "cpp/fprime/b", "file": "Svc/Widget/W.cpp", "line": 9, "message": "m", "severity": "error"},
+                                {"rule": "cpp/fprime/b", "file": "Svc/Widget/W.cpp", "line": 8, "message": "m", "severity": "low"},
+                            ],
+                        },
+                    },
                     "checks": {
                         "U1": {"id": "U1", "category": "unit-testing", "status": "pass"},
                         "ZZ": {"id": "ZZ", "category": "not-a-category", "status": "pass"},
@@ -765,11 +779,41 @@ def test_run_checks_and_catalog() -> None:
         check(
             "run_checks: checklist published",
             (dest / "Svc" / "Widget" / "checklist" / "checklist.md").is_file()
-            and "filled checklist" in (summary_path.parent / "index.html").read_text(),
+            and "Component Development Checklist" in (summary_path.parent / "index.html").read_text(),
+        )
+        page = (summary_path.parent / "index.html").read_text()
+        check(
+            "run_checks: the page is the checklist rows, not the tool's checks",
+            all(f"<code>{row}</code>" in page for row in ("1.1", "4.5", "5.4")) and "<code>U1</code>" not in page,
+            page,
+        )
+        tidy = dest / "Svc" / "Widget" / "static-analysis"
+        tidy_summary = json.loads((tidy / "summary.json").read_text())
+        check(
+            "run_checks: clang-tidy findings published per module and overall",
+            tidy_summary
+            == {
+                "findings": 3,
+                "by_severity": {"error": 1, "medium": 1, "low": 1},
+                "worst": "error",
+                "tier": "silver",
+                "dismissed": 1,
+                "label": "Static Analysis (Checklist) [clang-tidy]",
+                "graded": True,
+            }
+            and "Svc/Widget/W.cpp:7" in (tidy / "index.html").read_text()
+            and "&lt;bad&gt;" in (tidy / "index.html").read_text()
+            and json.loads((dest / "static-analysis" / "summary.json").read_text())["findings"] == 3
+            and (tidy / "index.html").read_text().index("W.cpp:9") < (tidy / "index.html").read_text().index("W.cpp:7"),
+            tidy_summary,
         )
         code, _ = run(
             run_checks.main,
             ["--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--tool-results", str(Path(tmp) / "none")],
+        )
+        check(
+            "run_checks: stale clang-tidy results removed",
+            not tidy.exists() and not (dest / "static-analysis").exists(),
         )
         check(
             "run_checks: stale checklist removed, static checks used",

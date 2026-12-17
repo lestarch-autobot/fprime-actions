@@ -91,6 +91,15 @@ D1-D5, I1, I3, U3) for every module discovered by
 baseline branch, and regenerates `index.html`/`catalog.json` so every module
 row gains a **Checklist** badge.
 
+For a module the checklist tool filled a checklist for, `checks/index.html` is
+that checklist (every row with its status and notes, linked to the Markdown),
+and `<module>/static-analysis/` holds the static-analysis findings the
+checklist rows were decided from (clang-tidy, plus any CodeQL rules fed in),
+each with the severity of its rule. That report decides the **Static
+Analysis** grade, so the grade matches the checklist; other static-analysis
+reports (the CodeQL scans) stay linked and are shown "not graded". A module
+the scan did not cover has no static-analysis grade.
+
 ## Grades
 
 A module's grade is the lowest of its category grades. The generated

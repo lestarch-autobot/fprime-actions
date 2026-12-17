@@ -352,6 +352,15 @@ class ModuleEntry:
     sdd_summary: Optional[dict] = None
     sdd_report: str = ""
     module_report: Optional[str] = None  # roll-up page, when one is written
+    #: Check subdirectories that decide the static-analysis grade.  Empty: all
+    #: of them do.  Otherwise the rest are published, linked and not graded.
+    graded_checks: tuple = ()
+
+    @property
+    def graded_codeql_checks(self) -> dict:
+        if not self.graded_checks:
+            return self.codeql_checks
+        return {s: v for s, v in self.codeql_checks.items() if s in self.graded_checks}
 
     @property
     def top_dir(self) -> str:
@@ -367,8 +376,8 @@ class ModuleEntry:
 
     @property
     def codeql_summary(self) -> Optional[dict]:
-        """Aggregated roll-up across every published codeql check."""
-        return aggregate_codeql(self.codeql_checks.values())
+        """Aggregated roll-up across every graded static-analysis check."""
+        return aggregate_codeql(self.graded_codeql_checks.values())
 
     def rollup_tier(self, thresholds: CoverageThresholds) -> str:
         """Worst (minimum) tier across the graded categories.
@@ -502,12 +511,11 @@ def _codeql_cell(entry: ModuleEntry) -> str:
     count = int(summary.get("findings", 0))
     tier = codeql_tier(summary.get("worst"))
     label = "clean" if count == 0 else f"{count} finding{'s' if count != 1 else ''}"
-    published = [s for s in entry.codeql_checks.values() if s is not None]
-    href = (
-        entry.codeql_report
-        if len(published) == 1 or entry.module_report is None
-        else entry.module_report
-    )
+    published = [s for s, v in entry.graded_codeql_checks.items() if v is not None]
+    if len(published) == 1:
+        href = f"{entry.path}/{published[0]}/index.html"
+    else:
+        href = entry.codeql_report if entry.module_report is None else entry.module_report
     return f'{badge_html(tier, "static")} <a href="{html.escape(href)}">{label}</a>'
 
 
@@ -655,9 +663,11 @@ def render_module_index_html(
             label = "clean" if count == 0 else f"{count} finding{'s' if count != 1 else ''}"
             if dismissed:
                 label += f" ({dismissed} dismissed)"
-            codeql_html = (
-                f'{badge_html(tier, "static", root)} <a href="{html.escape(subdir)}/index.html">{label}</a>'
-            )
+            link = f'<a href="{html.escape(subdir)}/index.html">{label}</a>'
+            if subdir in entry.graded_codeql_checks:
+                codeql_html = f'{badge_html(tier, "static", root)} {link}'
+            else:
+                codeql_html = f'{link} <a class="no-cov" href="{html.escape(root)}{GRADES_PAGE}#static">not graded</a>'
         else:
             codeql_html = '<span class="no-cov">no data</span>'
         rows.append(f"<tr><td>{row_label}</td><td>{codeql_html}</td></tr>")
@@ -726,6 +736,7 @@ def render_index_html(
     check_labels: dict,
     entries: List[ModuleEntry],
     thresholds: CoverageThresholds,
+    graded_checks: tuple = (),
 ) -> str:
     """Render the checklist landing page."""
     groups = _group_modules(entries)
@@ -755,10 +766,13 @@ def render_index_html(
             count = int(check_summary.get("findings", 0))
             tier = codeql_tier(check_summary.get("worst"))
             label = "clean" if count == 0 else f"{count} finding{'s' if count != 1 else ''}"
-            parts.append(
-                f"<strong>{name}:</strong> {badge_html(tier, 'static')} "
-                f'<a href="{html.escape(check_subdir)}/index.html">{label}</a>'
-            )
+            link = f'<a href="{html.escape(check_subdir)}/index.html">{label}</a>'
+            if not graded_checks or check_subdir in graded_checks:
+                parts.append(f"<strong>{name}:</strong> {badge_html(tier, 'static')} {link}")
+            else:
+                parts.append(
+                    f'<strong>{name}:</strong> {link} <a class="no-cov" href="{GRADES_PAGE}#static">not graded</a>'
+                )
         else:
             parts.append(f'<strong>{name}:</strong> <span class="no-cov">no data</span>')
     overall_html = " &middot; ".join(f"<span>{p}</span>" for p in parts)
@@ -812,7 +826,8 @@ def build_catalog(
         codeql_entry = None
         if agg is not None:
             codeql_entry = dict(agg)
-            codeql_entry["report"] = m.codeql_report
+            shown = [s for s, v in m.graded_codeql_checks.items() if v is not None]
+            codeql_entry["report"] = f"{m.path}/{shown[0]}/index.html" if shown else m.codeql_report
             codeql_entry.setdefault("tier", codeql_tier(agg.get("worst")))
         checks_entry = None
         if m.checks_summary is not None:
@@ -840,6 +855,7 @@ def build_catalog(
             check_entry = dict(check_summary)
             check_entry["report"] = f"{m.path}/{check_subdir}/index.html"
             check_entry.setdefault("tier", codeql_tier(check_summary.get("worst")))
+            check_entry["graded"] = check_subdir in m.graded_codeql_checks
             codeql_checks_entry[check_subdir] = check_entry
         out_modules.append(
             {
@@ -885,11 +901,12 @@ def build_catalog(
         overall_int_entry["graded"] = False
 
     overall_codeql_entry = None
-    overall_agg = aggregate_codeql(overall_codeql_checks.values())
+    graded = {c for m in modules for c in m.graded_checks}
+    overall_agg = aggregate_codeql(v for s, v in overall_codeql_checks.items() if not graded or s in graded)
     if overall_agg is not None:
         overall_codeql_entry = dict(overall_agg)
         first_present = next(
-            s for s, v in overall_codeql_checks.items() if v is not None
+            s for s, v in overall_codeql_checks.items() if v is not None and (not graded or s in graded)
         )
         overall_codeql_entry["report"] = f"{first_present}/index.html"
     overall_checks_entry = {}
@@ -900,6 +917,7 @@ def build_catalog(
         check_entry = dict(check_summary)
         check_entry["report"] = f"{check_subdir}/index.html"
         check_entry.setdefault("tier", codeql_tier(check_summary.get("worst")))
+        check_entry["graded"] = not graded or check_subdir in graded
         overall_checks_entry[check_subdir] = check_entry
 
     return {
@@ -1040,6 +1058,15 @@ def main(argv=None) -> int:
     overall_codeql_checks = {
         s: load_codeql_summary(dest / s / "summary.json") for s in check_subdirs
     }
+    # A publisher that marks its summaries graded (the checklist's own static
+    # analysis) decides the grade; the other checks are then reports only.
+    graded_checks = tuple(
+        s
+        for s in check_subdirs
+        if any(v is not None and v.get("graded") for v in [overall_codeql_checks.get(s), *(e.codeql_checks.get(s) for e in entries)])
+    )
+    for entry in entries:
+        entry.graded_checks = graded_checks
     check_labels = {
         s: _check_label(
             s,
@@ -1106,6 +1133,7 @@ def main(argv=None) -> int:
         check_labels=check_labels,
         entries=entries,
         thresholds=thresholds,
+        graded_checks=graded_checks,
     )
     (dest / "index.html").write_text(html_text, encoding="utf-8")
     (dest / GRADES_PAGE).write_text(
