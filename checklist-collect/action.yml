@@ -71,6 +71,7 @@ runs:
         SCANS=()
         while IFS= read -r file; do SCANS+=(--sarif "$file"); done \
           < <(find "$DIR/scan" -mindepth 2 -maxdepth 2 -name checklist.sarif | sort)
+        # Two entries per scan: the option and the file.
         if [ "${#SCANS[@]}" -eq 2 ]; then
           cp "${SCANS[1]}" "$SARIF"
         elif [ "${#SCANS[@]}" -gt 2 ]; then
