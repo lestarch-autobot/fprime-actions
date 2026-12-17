@@ -6,8 +6,8 @@ job. See [`checklist-run`](../checklist-run/) for the whole pipeline.
 
 | `kind` | Job | Checklist row |
 |---|---|---|
-| `build` | compiles with `-Werror` | 3.2 |
-| `unit-tests` | runs the unit tests (`run-unit-tests` with `junit-output`) | 4.1; 4.4 when run under AddressSanitizer with leak detection (Linux) |
+| `build` | compiles with `-Werror` | 3.2; 3.1 (dependencies listed in CMake, judged with the build cache) |
+| `unit-tests` | runs the unit tests (`run-unit-tests` with `junit-output`) | 4.1; 4.4 when run under AddressSanitizer with leak detection (Linux); 4.2 (unit-test dependencies listed in CMake) |
 | `coverage` | `coverage-common` | 4.5 |
 | `deployment` | builds a topology | 5.2 |
 | `hardware` | runs a deployment on hardware | 5.3 (joined to the `deployment` record of the same `name`) |

@@ -896,6 +896,53 @@ def test_catalog_multiple_codeql_checks():
         assert 'href="Svc/CmdDispatcher/index.html">2 findings</a>' in index_html
 
 
+def test_catalog_grades_static_analysis_from_the_graded_check_only():
+    """A check marked graded (the checklist's own static analysis) decides the grade; CodeQL is a report."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ])
+        assert codeql_findings.main([
+            "--sarif", str(_sample_sarif(tmp)), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel", "--commit", "deadbeefcafe1234",
+            "--codeql-subdirectory", "codeql", "--check-label", "CodeQL Security",
+        ]) == 0
+        graded = {
+            "findings": 2, "by_severity": {"error": 1, "medium": 0, "low": 1}, "worst": "error",
+            "tier": "silver", "dismissed": 0, "label": "Checklist", "graded": True,
+        }
+        for where in (dest / "static-analysis", dest / "Svc/CmdDispatcher/static-analysis"):
+            where.mkdir(parents=True)
+            (where / "summary.json").write_text(json.dumps(graded), encoding="utf-8")
+            (where / "index.html").write_text("<html></html>", encoding="utf-8")
+        assert catalog.main([
+            "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--ref", "devel", "--ref-type", "branch",
+            "--commit", "deadbeefcafe1234", "--generated-at", "2026-05-18T17:30:00Z",
+        ]) == 0
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        by_path = {m["path"]: m for m in cat_doc["modules"]}
+        cmd = by_path["Svc/CmdDispatcher"]
+        assert cmd["codeql"]["findings"] == 2 and cmd["tiers"]["codeql"] == "silver"
+        assert cmd["codeql"]["report"] == "Svc/CmdDispatcher/static-analysis/index.html"
+        assert cmd["codeql_checks"]["codeql"]["graded"] is False
+        assert cmd["codeql_checks"]["static-analysis"]["graded"] is True
+        # A module the graded check did not cover has no static-analysis grade: CodeQL does not stand in
+        assert by_path["Drv/I2c"]["codeql"] is None and by_path["Drv/I2c"]["tiers"]["codeql"] is None
+        assert by_path["Drv/I2c"]["codeql_checks"]["codeql"]["findings"] == 1
+        assert cat_doc["overall_codeql"]["findings"] == 2
+        assert cat_doc["overall_codeql"]["report"] == "static-analysis/index.html"
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert 'href="Svc/CmdDispatcher/static-analysis/index.html">2 findings</a>' in index_html
+        assert 'href="codeql/index.html">3 findings</a> <a class="no-cov" href="grades.html#static">not graded</a>' in index_html
+        mod_page = (dest / "Svc/CmdDispatcher/index.html").read_text(encoding="utf-8")
+        assert 'href="codeql/index.html">1 finding</a> <a class="no-cov"' in mod_page
+        assert 'href="static-analysis/index.html">2 findings</a>' in mod_page
+
+
 def test_compare_flags_regression_and_new_module():
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "src"
@@ -1116,6 +1163,7 @@ TESTS = [
     test_codeql_findings_idempotent_rerun_clears_stale,
     test_catalog_merges_codeql_and_coverage,
     test_catalog_multiple_codeql_checks,
+    test_catalog_grades_static_analysis_from_the_graded_check_only,
     test_compare_flags_regression_and_new_module,
     test_compare_baseline_missing_reports_no_baseline,
     test_mirror_int_artifact_lands_in_int_coverage,
