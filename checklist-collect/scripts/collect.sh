@@ -12,7 +12,9 @@
 #         <dest>/evidence/relay/...      records of checklist-evidence-relay-<commit>
 #                                        artifacts (see below)
 #         <dest>/results/...             the newest checklist-results artifact
-#         <dest>/scan/...                the newest checklist-scan artifact
+#         <dest>/scan/<name>/...         the checklist-scan and checklist-scan-* artifacts
+#                                        (one per platform scanned) of the newest run
+#                                        that has any
 #         <dest>/feed/<name>/...         artifacts named <feed-prefix>* (another
 #                                        engine's SARIF), newest run that has any
 # Needs GH_TOKEN with actions: read.  Artifacts are data: nothing is executed.
@@ -25,12 +27,12 @@ if ! printf '%s' "$COMMIT" | grep -Eqx '[0-9a-f]{40}|[0-9a-f]{64}'; then
 fi
 mkdir -p "$DEST/evidence" "$DEST/results" "$DEST/scan" "$DEST/feed"
 
-# Newest first, so the first results/scan artifact found is the newest.
+# Newest first, so the first results artifact and the first run with a scan are the newest.
 RUNS="$(gh api --paginate "repos/${REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
     --jq '.workflow_runs[] | [.id, .event, (.head_repository.full_name // "")] | @tsv' \
     | sort -t "$(printf '\t')" -k1,1nr)"
 
-have_results=0; have_scan=0; count=0; feed_run=""
+have_results=0; have_scan=0; scan_run=""; scan_failed=0; count=0; feed_run=""
 while IFS="$(printf '\t')" read -r run event head; do
     [ -n "$run" ] || continue
     case " $EVENTS " in *" $event "*) ;; *) continue ;; esac
@@ -51,9 +53,14 @@ while IFS="$(printf '\t')" read -r run event head; do
                 if [ "$have_results" = 0 ]; then
                     gh run download "$run" --repo "$REPOSITORY" --name "$name" --dir "$DEST/results" && have_results=1
                 fi ;;
-            checklist-scan)
-                if [ "$have_scan" = 0 ]; then
-                    gh run download "$run" --repo "$REPOSITORY" --name "$name" --dir "$DEST/scan" && have_scan=1
+            checklist-scan|checklist-scan-*)
+                if [ -z "$scan_run" ] || [ "$scan_run" = "$run" ]; then
+                    if gh run download "$run" --repo "$REPOSITORY" --name "$name" --dir "$DEST/scan/${name}"; then
+                        scan_run="$run"; have_scan=$((have_scan + 1))
+                    else
+                        # A scan left out would read as a platform with nothing to report.
+                        echo "collect: could not download $name of run $run" >&2; scan_failed=1
+                    fi
                 fi ;;
         esac
         if [ -n "$FEED_PREFIX" ] && [ "${name#"$FEED_PREFIX"}" != "$name" ] \
@@ -96,5 +103,9 @@ while IFS="$(printf '\t')" read -r artifact run; do
     fi
 done <<< "$RELAYS"
 rm -rf "$DEST/relay-tmp"
+
+if [ "$scan_failed" = 1 ]; then
+    rm -rf "$DEST/scan"; mkdir -p "$DEST/scan"; have_scan=0
+fi
 
 echo "collect: ${count} evidence artifact(s); ${relay} relayed file(s); results: ${have_results}; scan: ${have_scan}; feed run: ${feed_run:-none}"

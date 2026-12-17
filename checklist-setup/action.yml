@@ -2,7 +2,8 @@ name: "F´ checklist tool (setup)"
 description: >
   Install fprime-auto-checklist, the tool that fills the F´ Component
   Development Checklist, and optionally build its clang-tidy plugin (cached
-  per tool revision and LLVM version).  Other checklist-* actions call this
+  per tool revision, LLVM version, operating system and architecture; Linux
+  with apt, macOS with Homebrew).  Other checklist-* actions call this
   themselves; call it directly only to use the tool in your own steps.
 inputs:
   tool-version:
@@ -16,7 +17,7 @@ inputs:
     required: false
     default: "LeStarch/fprime-auto-checklist"
   plugin:
-    description: "If 'true', also build the clang-tidy plugin (Linux only)"
+    description: "If 'true', also build the clang-tidy plugin"
     required: false
     default: "false"
   llvm-version:
@@ -89,6 +90,11 @@ runs:
         CACHE_HIT: ${{ steps.plugin-cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          # One formula holds the tools and the development files; it is keg-only.
+          brew list --versions "llvm@${LLVM}" > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet "llvm@${LLVM}"
+          exit 0
+        fi
         PACKAGES="clang-tidy-${LLVM}"
         # The development packages are only needed to build the plugin.
         if [ "$CACHE_HIT" != "true" ]; then
@@ -106,9 +112,17 @@ runs:
         OUT: ${{ runner.temp }}/fprime-tidy-plugin
       run: |
         set -euo pipefail
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          PREFIX="$(brew --prefix "llvm@${LLVM}")"
+          # Built with the system compiler: an older LLVM's own clang cannot link against the current SDK.
+          JOBS="$(sysctl -n hw.ncpu)"
+        else
+          PREFIX="/usr/lib/llvm-${LLVM}"
+          JOBS="$(nproc)"
+        fi
         cmake -S "$SOURCE/native" -B "$OUT" -DCMAKE_BUILD_TYPE=Release \
-          -DClang_DIR="/usr/lib/llvm-${LLVM}/lib/cmake/clang" > /dev/null
-        cmake --build "$OUT" -j"$(nproc)"
+          -DClang_DIR="${PREFIX}/lib/cmake/clang" > /dev/null
+        cmake --build "$OUT" -j"$JOBS"
     - name: "Locate plugin"
       id: plugin
       if: inputs.plugin == 'true'
@@ -119,5 +133,9 @@ runs:
       run: |
         set -euo pipefail
         test -f "$OUT/libFprimeTidy.so"
-        echo "clang-tidy=clang-tidy-${LLVM}" >> "$GITHUB_OUTPUT"
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          echo "clang-tidy=$(brew --prefix "llvm@${LLVM}")/bin/clang-tidy" >> "$GITHUB_OUTPUT"
+        else
+          echo "clang-tidy=clang-tidy-${LLVM}" >> "$GITHUB_OUTPUT"
+        fi
         echo "tidy-plugin=$OUT/libFprimeTidy.so" >> "$GITHUB_OUTPUT"
