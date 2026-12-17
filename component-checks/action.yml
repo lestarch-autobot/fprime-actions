@@ -242,3 +242,33 @@ runs:
             --ref-type "$REF_TYPE" \
             --commit "$COMMIT_SHA" \
             --config "$CONFIG_ABS"'
+
+    - name: "Record and pull-request summary decide alike"
+      # The pull-request summary re-decides rows from the same artifacts.  Run on this commit's
+      # own artifacts against the record just filled, it must find no difference: one it finds
+      # would show up on every pull request as a change that pull request did not make.
+      if: inputs.checklist == 'true' && github.event.repository.fork == false && steps.checklists.outputs.results != ''
+      shell: bash
+      env:
+        RECORD: ${{ steps.checklists.outputs.results }}
+        RESULTS: ${{ steps.collect.outputs.results }}
+        EVIDENCE: ${{ steps.collect.outputs.evidence }}
+        SARIF: ${{ steps.collect.outputs.sarif }}
+        COMMIT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [ -z "$(find "$RESULTS" -name checklist.json -print -quit 2>/dev/null)" ]; then
+            echo "::notice::no checklist-results artifact of this commit: record and summary not compared"
+            exit 0
+        fi
+        ARGS=()
+        if [ -n "$SARIF" ] && [ -s "$SARIF" ]; then ARGS+=(--sarif "$SARIF"); fi
+        : > "${RUNNER_TEMP}/checklist-no-changed-files.txt"
+        python3 -m fprime_auto_checklist summary \
+          --checklists "$RESULTS" \
+          --baseline "$RECORD" \
+          --evidence "$EVIDENCE" \
+          --changed-files "${RUNNER_TEMP}/checklist-no-changed-files.txt" \
+          --sha "$COMMIT_SHA" \
+          --expect-no-change \
+          "${ARGS[@]}" -o "${RUNNER_TEMP}/checklist-self-summary.md"

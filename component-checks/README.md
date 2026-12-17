@@ -20,6 +20,11 @@ from the evidence this commit's other workflow runs uploaded (see
 branch. The published checks are then the ones the tool recorded. The job
 needs the F´ tools and `permissions: { contents: write, actions: read, checks: read }`.
 
+After publishing, the action runs the pull-request summary on this commit's
+own artifacts against the record it just filled and fails if any row differs:
+the record and the summary must decide the same evidence alike, or every pull
+request would show a change it did not make.
+
 ## The check scripts
 
 Every script lives in [`scripts/`](scripts/), takes `--module <dir>`, prints
