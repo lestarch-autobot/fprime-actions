@@ -38,6 +38,7 @@ import re
 import shutil
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 import check_command_handlers
@@ -280,13 +281,32 @@ def analysis_summary(findings: list[dict], suppressed: int) -> dict:
     }
 
 
+def source_link(finding: dict, repo_url: str, commit: str) -> str:
+    """``file:line`` of a finding, linked to that line of the scanned commit when the repository is known."""
+    path, line = str(finding.get("file", "")), int(finding.get("line") or 0)
+    text = f"<code>{html.escape(path)}:{line}</code>"
+    parts = path.split("/")
+    if not repo_url or not commit or not path or path.startswith("/") or ".." in parts:
+        return text
+    url = f"{repo_url.rstrip('/')}/blob/{commit}/{urllib.parse.quote(path)}" + (f"#L{line}" if line > 0 else "")
+    return f'<a href="{html.escape(url, quote=True)}">{text}</a>'
+
+
 def render_analysis_page(
-    title: str, findings: list[dict], *, back: str, ref: str, commit: str, generated_at: str, note: str = ""
+    title: str,
+    findings: list[dict],
+    *,
+    back: str,
+    ref: str,
+    commit: str,
+    generated_at: str,
+    note: str = "",
+    repo_url: str = "",
 ) -> str:
     rows = "".join(
         f"<tr><td><code>{html.escape(str(f.get('rule', '')))}</code></td>"
         f"<td>{SEVERITY_LABELS[finding_severity(f)]}</td>"
-        f"<td><code>{html.escape(str(f.get('file', '')))}:{int(f.get('line') or 0)}</code></td>"
+        f"<td>{source_link(f, repo_url, commit)}</td>"
         f'<td class="notes">{html.escape(str(f.get("message", "")))}</td></tr>'
         for f in findings
     )
@@ -396,6 +416,7 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--ref", default="", help="Source ref name")
     parser.add_argument("--commit", default="", help="Source commit SHA")
+    parser.add_argument("--repo-url", default="", help="Repository URL; findings link to their source line when given")
     parser.add_argument(
         "--gate", action="store_true",
         help="Exit non-zero when any check failed (CI gate mode)",
@@ -484,6 +505,7 @@ def main(argv=None) -> int:
                     commit=args.commit,
                     generated_at=generated_at,
                     note=f"{aside} finding(s) in auto-coded files were set aside." if aside else "",
+                    repo_url=args.repo_url,
                 ),
             )
             if findings is not None:
@@ -540,6 +562,7 @@ def main(argv=None) -> int:
                 ref=args.ref,
                 commit=args.commit,
                 generated_at=generated_at,
+                repo_url=args.repo_url,
             ),
         )
 

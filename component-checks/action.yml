@@ -181,6 +181,7 @@ runs:
         TOOL_RESULTS: ${{ steps.checklists.outputs.results }}
         CHECKLIST_SUBDIR: ${{ inputs.checklist-subdirectory }}
         COMMIT_SHA: ${{ github.sha }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         CONFIG_FILE: ${{ inputs.config-file }}
       run: |
         set -e
@@ -223,6 +224,7 @@ runs:
             "${EXTRA_ARGS[@]}" \
             --ref "$REF_NAME" \
             --commit "$COMMIT_SHA" \
+            --repo-url "$REPO_URL" \
           && python3 "${CHECKS_PATH}/scripts/check_sdd.py" \
             --root "$REPO_ROOT" \
             --dest "$BASELINE_DIR" \
