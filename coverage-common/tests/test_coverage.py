@@ -100,6 +100,34 @@ def test_discover_finds_modules_and_ut_flag():
         assert not any(p.startswith("Decoy") for p, _, _ in result), result
 
 
+def test_discover_leaves_out_configured_directories():
+    import io as _io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _make_module(root, "Svc/CmdDispatcher", with_ut=True)
+        _make_module(root, "FppTestProject/FppTest/array", with_ut=True)
+        _make_module(root, "FppTestProjectX/Keep", with_ut=False)
+        _make_module(root, "cmake", with_ut=False, with_cpp=False)
+        _make_module(root, "cmake/test/data/lib", with_ut=False)
+        exclude = ["FppTestProject", "cmake/test"]
+        paths = [p for p, _, _ in discover.discover(root, exclude)]
+        assert sorted(paths) == ["FppTestProjectX/Keep", "Svc/CmdDispatcher", "cmake"], paths
+        # an excluded module still owns its files: cmake has no C++ of its own
+        assert ("cmake", False, False) in list(discover.discover(root, exclude))
+
+        (root / ".github").mkdir()
+        (root / ".github" / "module-checklist.yml").write_text(
+            json.dumps({"modules": {"exclude": ["/FppTestProject/", "cmake/test", 7]}}), encoding="utf-8"
+        )
+        out = _io.StringIO()
+        with redirect_stdout(out), redirect_stderr(_io.StringIO()):
+            assert discover.main(["--root", str(root)]) == 0
+        listed = [json.loads(line)["path"] for line in out.getvalue().splitlines()]
+        assert sorted(listed) == ["FppTestProjectX/Keep", "Svc/CmdDispatcher"], listed
+
+
 def test_discover_finds_library_modules():
     # Modules registered via register_fprime_library (e.g. Utils/Hash) count too.
     with tempfile.TemporaryDirectory() as tmp:

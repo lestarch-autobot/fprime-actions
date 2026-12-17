@@ -17,6 +17,10 @@ Schema (all keys optional; defaults apply when the file or key is absent)::
         - Introduction
         - Requirements
 
+    modules:
+      exclude:          # directories whose modules are not listed or reported
+        - FppTestProject
+
     docs:
       base_url: https://fprime.jpl.nasa.gov   # rendered docs site; "" disables links
 
@@ -60,6 +64,15 @@ def load_config(path: Optional[Path]) -> dict:
     except Exception as exc:  # noqa: BLE001 -- any parse failure means defaults
         print(f"config: failed to parse {path}: {exc}; using defaults", file=sys.stderr)
         return {}
+
+
+def excluded_paths(config: dict) -> list[str]:
+    """``modules.exclude``: repository-relative directories, as POSIX paths without slashes at the ends."""
+    section = config.get("modules")
+    listed = section.get("exclude") if isinstance(section, dict) else None
+    if not isinstance(listed, list):
+        return []
+    return [p for p in (str(e).strip().strip("/") for e in listed if isinstance(e, str)) if p]
 
 
 def coverage_thresholds(config: dict) -> CoverageThresholds:

@@ -151,7 +151,16 @@ coverage:
     platinum: 95
     gold: 90
     silver: 80      # below silver is bronze; no coverage is bronze
+modules:
+  exclude:          # directories whose modules are not listed or reported
+    - FppTestProject
 ```
+
+`modules.exclude` names directories (relative to the repository root) that
+no publisher lists as modules, with everything below them: test projects and
+build-system fixtures.  Their CI runs still count as evidence for the
+components they build and run.  Pages already published for such a directory
+stay on the baseline branch but are no longer linked.
 
 All keys are optional; defaults (95/90/80) apply when the file or key is
 absent.  Unknown keys are ignored so future settings can be added without
