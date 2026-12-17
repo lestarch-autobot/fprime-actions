@@ -125,7 +125,7 @@ runs:
               [ -n "${f// /}" ] && ARGS+=(--topology-file "$f")
             done <<< "$TOPOLOGY_FILES"
             "${TOOL[@]}" deployment --project "$PROJECT" ${ROOT:+--root "$ROOT"} --name "$NAME" \
-              --platform "$PLATFORM" --topology "$TOPOLOGY" "${ARGS[@]}" \
+              --platform "$PLATFORM" --topology "$TOPOLOGY" ${ARGS[@]+"${ARGS[@]}"} \
               --status "$STATUS" --sha "$COMMIT" -o "$FILE" ;;
           hardware)
             python3 "$ACTION_PATH/scripts/hardware_record.py" --name "$NAME" --platform "$PLATFORM" \

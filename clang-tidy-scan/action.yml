@@ -90,7 +90,7 @@ runs:
         python3 -m fprime_auto_checklist scan --project . \
           --clang-tidy "$CLANG_TIDY" --tidy-plugin "$PLUGIN" --jobs "$JOBS" \
           --work-dir "${RUNNER_TEMP}/checklist-scan-work" \
-          -o "$OUT/checklist.sarif" --markdown "$OUT/scan.md" "${ARGS[@]}"
+          -o "$OUT/checklist.sarif" --markdown "$OUT/scan.md" ${ARGS[@]+"${ARGS[@]}"}
         cat "$OUT/scan.md" >> "$GITHUB_STEP_SUMMARY"
         echo "sarif=$OUT/checklist.sarif" >> "$GITHUB_OUTPUT"
         echo "dir=$OUT" >> "$GITHUB_OUTPUT"
