@@ -91,6 +91,8 @@ runs:
           --clang-tidy "$CLANG_TIDY" --tidy-plugin "$PLUGIN" --jobs "$JOBS" \
           --work-dir "${RUNNER_TEMP}/checklist-scan-work" \
           -o "$OUT/checklist.sarif" --markdown "$OUT/scan.md" ${ARGS[@]+"${ARGS[@]}"}
+        gzip -c "${RUNNER_TEMP}/checklist-scan-work/clang-tidy.log" > "$OUT/clang-tidy.log.gz" || true
+        gzip -c "${RUNNER_TEMP}/checklist-scan-work/include-scan.log" > "$OUT/include-scan.log.gz" || true
         cat "$OUT/scan.md" >> "$GITHUB_STEP_SUMMARY"
         echo "sarif=$OUT/checklist.sarif" >> "$GITHUB_OUTPUT"
         echo "dir=$OUT" >> "$GITHUB_OUTPUT"
