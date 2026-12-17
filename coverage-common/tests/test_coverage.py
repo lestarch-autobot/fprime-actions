@@ -1222,3 +1222,24 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def test_prune_unlisted_modules_keeps_listed_and_nested():
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp)
+        for module in ("Svc/Keep", "Old/Gone", "Old/Parent", "Old/Parent/Child"):
+            for name in ("checks", "coverage"):
+                (dest / module / name).mkdir(parents=True)
+                (dest / module / name / "summary.json").write_text("{}", encoding="utf-8")
+            (dest / module / "index.html").write_text("", encoding="utf-8")
+        (dest / "coverage").mkdir()
+        (dest / "coverage" / "summary.json").write_text("{}", encoding="utf-8")
+        (dest / "Old" / "Parent" / "notes.txt").write_text("", encoding="utf-8")
+        pruned = catalog.prune_unlisted_modules(dest, {"Svc/Keep", "Old/Parent/Child"}, ["checks", "coverage"])
+        assert pruned == ["Old/Gone", "Old/Parent"]
+        assert not (dest / "Old" / "Gone").exists()
+        assert not (dest / "Old" / "Parent" / "checks").exists()
+        assert (dest / "Old" / "Parent" / "notes.txt").is_file()  # not published by these actions
+        assert (dest / "Old" / "Parent" / "Child" / "checks" / "summary.json").is_file()
+        assert (dest / "Svc" / "Keep" / "index.html").is_file()
+        assert (dest / "coverage" / "summary.json").is_file()  # the project's own report
