@@ -49,7 +49,7 @@ runs:
       exit 1
   - name: "Enable ccache"
     if: inputs.ccache == 'true'
-    uses: nasa/fprime-actions/ccache@devel
+    uses: lestarch-autobot/fprime-actions/ccache@devin/macos-scan-test
     with:
       key-suffix: ${{ inputs.ccache-key-suffix }}
       cache-name: ${{ inputs.ccache-name }}

@@ -72,20 +72,20 @@ runs:
     - name: "Wait for the pull request's workflows"
       id: gate
       if: steps.pr.outputs.number != ''
-      uses: nasa/fprime-actions/workflows-done@devel
+      uses: lestarch-autobot/fprime-actions/workflows-done@devin/macos-scan-test
       with:
         commit: ${{ steps.pr.outputs.head-sha }}
         events: "pull_request"
         head-repository: ${{ steps.pr.outputs.head-repository }}
     - name: "Install checklist tool"
       if: steps.gate.outputs.done == 'true'
-      uses: nasa/fprime-actions/checklist-setup@devel
+      uses: lestarch-autobot/fprime-actions/checklist-setup@devin/macos-scan-test
       with:
         tool-version: ${{ inputs.tool-version }}
     - name: "Collect the pull request's checklist artifacts"
       id: collect
       if: steps.gate.outputs.done == 'true'
-      uses: nasa/fprime-actions/checklist-collect@devel
+      uses: lestarch-autobot/fprime-actions/checklist-collect@devin/macos-scan-test
       with:
         commit: ${{ steps.pr.outputs.head-sha }}
         events: "pull_request"

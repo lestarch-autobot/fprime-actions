@@ -105,7 +105,7 @@ runs:
       shell: bash
     - name: "Enable ccache"
       if: ${{ inputs.stage == 'all' || inputs.stage == 'build' }}
-      uses: nasa/fprime-actions/ccache@devel
+      uses: lestarch-autobot/fprime-actions/ccache@devin/macos-scan-test
     - name: "Base Python"
       run: |
         python3 -m venv ci-venv

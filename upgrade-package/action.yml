@@ -24,7 +24,7 @@ runs:
   steps:
     - name: "Get PR target branch"
       id: get_pr_branch
-      uses: nasa/fprime-actions/get-pr-branch@devel
+      uses: lestarch-autobot/fprime-actions/get-pr-branch@devin/macos-scan-test
       with:
         target_repository: ${{ inputs.repository }}
         default_target_ref: ${{ inputs.default-branch }}

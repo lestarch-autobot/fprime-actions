@@ -61,7 +61,7 @@ runs:
   steps:
     - name: "Install checklist tool and plugin"
       id: setup
-      uses: nasa/fprime-actions/checklist-setup@devel
+      uses: lestarch-autobot/fprime-actions/checklist-setup@devin/macos-scan-test
       with:
         tool-version: ${{ inputs.tool-version }}
         plugin: "true"

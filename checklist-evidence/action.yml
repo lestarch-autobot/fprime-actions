@@ -74,7 +74,7 @@ runs:
     - name: "Install checklist tool"
       if: always() && inputs.kind != 'hardware'
       continue-on-error: true
-      uses: nasa/fprime-actions/checklist-setup@devel
+      uses: lestarch-autobot/fprime-actions/checklist-setup@devin/macos-scan-test
       with:
         tool-version: ${{ inputs.tool-version }}
     - name: "Write evidence"

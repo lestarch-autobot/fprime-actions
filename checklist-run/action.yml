@@ -84,7 +84,7 @@ runs:
   using: "composite"
   steps:
     - name: "Install checklist tool"
-      uses: nasa/fprime-actions/checklist-setup@devel
+      uses: lestarch-autobot/fprime-actions/checklist-setup@devin/macos-scan-test
       with:
         tool-version: ${{ inputs.tool-version }}
     - name: "Run checklists"

@@ -131,14 +131,14 @@ runs:
 
     - name: "Install checklist tool"
       if: inputs.checklist == 'true' && github.event.repository.fork == false
-      uses: nasa/fprime-actions/checklist-setup@devel
+      uses: lestarch-autobot/fprime-actions/checklist-setup@devin/macos-scan-test
       with:
         tool-version: ${{ inputs.tool-version }}
 
     - name: "Collect evidence of this commit"
       id: collect
       if: inputs.checklist == 'true' && github.event.repository.fork == false
-      uses: nasa/fprime-actions/checklist-collect@devel
+      uses: lestarch-autobot/fprime-actions/checklist-collect@devin/macos-scan-test
       with:
         commit: ${{ github.sha }}
         events: ${{ inputs.evidence-events }}
@@ -150,7 +150,7 @@ runs:
       if: inputs.checklist == 'true' && github.event.repository.fork == false
       # A module the tool fails on falls back to the static checks below.
       continue-on-error: true
-      uses: nasa/fprime-actions/checklist-run@devel
+      uses: lestarch-autobot/fprime-actions/checklist-run@devin/macos-scan-test
       with:
         working-directory: ${{ inputs.working-directory }}
         sarif: ${{ steps.collect.outputs.sarif }}
