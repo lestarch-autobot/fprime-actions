@@ -754,7 +754,10 @@ def test_run_checks_and_catalog() -> None:
         )
         code, out = run(
             run_checks.main,
-            ["--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--tool-results", str(tool)],
+            [
+                "--root", str(root), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl),
+                "--tool-results", str(tool), "--commit", "abc1234def", "--repo-url", "https://example.test/o/r/",
+            ],
         )
         published = json.loads(summary_path.read_text())
         check(
@@ -806,6 +809,26 @@ def test_run_checks_and_catalog() -> None:
             and json.loads((dest / "static-analysis" / "summary.json").read_text())["findings"] == 3
             and (tidy / "index.html").read_text().index("W.cpp:9") < (tidy / "index.html").read_text().index("W.cpp:7"),
             tidy_summary,
+        )
+        link = '<a href="https://example.test/o/r/blob/abc1234def/Svc/Widget/W.cpp#L7"><code>Svc/Widget/W.cpp:7</code></a>'
+        check(
+            "run_checks: clang-tidy findings link to their source line, per module and overall",
+            link in (tidy / "index.html").read_text() and link in (dest / "static-analysis" / "index.html").read_text(),
+        )
+        finding = {"file": "Svc/Widget/W.cpp", "line": 7}
+        check(
+            "run_checks: no source link without a repository, a commit, or a path inside the repository",
+            all(
+                "<a " not in text
+                for text in (
+                    run_checks.source_link(finding, "", "abc"),
+                    run_checks.source_link(finding, "https://example.test/o/r", ""),
+                    run_checks.source_link({"file": "/usr/include/x.h", "line": 1}, "https://example.test/o/r", "abc"),
+                    run_checks.source_link({"file": "../x.h", "line": 1}, "https://example.test/o/r", "abc"),
+                )
+            )
+            and run_checks.source_link({"file": "A b/<x>.hpp"}, "https://example.test/o/r", "abc")
+            == '<a href="https://example.test/o/r/blob/abc/A%20b/%3Cx%3E.hpp"><code>A b/&lt;x&gt;.hpp:0</code></a>',
         )
         code, _ = run(
             run_checks.main,
