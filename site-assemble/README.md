@@ -61,6 +61,9 @@ only, so run the workflow on the default branch whichever ref was published.
      version;
    * `<alias>/index.html` &mdash; a redirect to the version the alias names.
 
+A baseline branch whose name is not usable as a site directory, or collides
+with an alias, is skipped with a warning; the rest of the site is published.
+
 An alias is a redirect, not a copy: a Pages artifact may not contain
 symbolic links, and a site is limited to 1 GB. The action prints the site's
 size and warns above 900 MiB.

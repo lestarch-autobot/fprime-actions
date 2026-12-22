@@ -64,19 +64,40 @@ def list_versions(repo: Path, remote: str, prefix: str) -> List[Version]:
     return versions
 
 
-def check_names(versions: Iterable[Version], aliases: Dict[str, str]) -> None:
-    names = [version.name for version in versions]
-    for name in names:
-        if not VERSION_NAME.match(name) or name.split("/")[0] in RESERVED_NAMES:
-            raise ValueError(f"baseline branch name not usable as a site directory: {name!r}")
-    for alias, target in aliases.items():
-        if not VERSION_NAME.match(alias) or alias in RESERVED_NAMES:
+def warn(message: str) -> None:
+    prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "warning: "
+    print(f"{prefix}{message}")
+
+
+def usable_versions(versions: Iterable[Version], aliases: Dict[str, str]) -> List[Version]:
+    """The versions that can be published; any other is skipped with a warning.
+
+    A branch is skipped when its name is not usable as a site directory or
+    collides with an alias, so that one stray branch does not stop the site.
+    """
+    for alias in aliases:
+        if not VERSION_NAME.match(alias) or alias.split("/")[0] in RESERVED_NAMES:
             raise ValueError(f"alias not usable as a site directory: {alias!r}")
+    usable = []
+    for version in versions:
+        name = version.name
+        if not VERSION_NAME.match(name) or name.split("/")[0] in RESERVED_NAMES:
+            warn(f"skipped {version.branch}: its name is not usable as a site directory")
+            continue
+        collision = [
+            alias
+            for alias in aliases
+            if name == alias or name.startswith(alias + "/") or alias.startswith(name + "/")
+        ]
+        if collision:
+            warn(f"skipped {version.branch}: its name collides with the alias {collision[0]!r}")
+            continue
+        usable.append(version)
+    names = [version.name for version in usable]
+    for alias, target in aliases.items():
         if target not in names:
             raise ValueError(f"alias {alias!r} names a version that is not published: {target!r}")
-        for name in names:
-            if name == alias or name.startswith(alias + "/") or alias.startswith(name + "/"):
-                raise ValueError(f"alias {alias!r} collides with the version {name!r}")
+    return usable
 
 
 def export_version(repo: Path, remote: str, version: Version, dest: Path) -> None:
@@ -375,11 +396,10 @@ def assemble(
     title: str,
     repo_url: str = "",
 ) -> List[Version]:
-    versions = list_versions(repo, remote, prefix)
+    versions = usable_versions(list_versions(repo, remote, prefix), aliases)
     names = [version.name for version in versions]
     if default not in names:
         raise ValueError(f"default version {default!r} has no baseline branch {prefix}/{default}")
-    check_names(versions, aliases)
 
     if dest.exists():
         shutil.rmtree(dest)
@@ -476,8 +496,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     size = tree_size(dest)
     print(f"site-assemble: {len(versions)} version(s), {size / 1048576:.0f} MiB in {dest}")
-    if size > SIZE_WARNING_BYTES and os.environ.get("GITHUB_ACTIONS"):
-        print(f"::warning::The site is {size / 1048576:.0f} MiB; GitHub Pages rejects a site above 1 GB.")
+    if size > SIZE_WARNING_BYTES:
+        warn(f"The site is {size / 1048576:.0f} MiB; GitHub Pages rejects a site above 1 GB.")
     return 0
 
 

@@ -202,12 +202,36 @@ def test_assemble_rejects_missing_default_and_bad_aliases():
     _expect_value_error(devel, aliases={"latest": "v9.9.9"})
     _expect_value_error(devel, aliases={"devel": "devel"})
     _expect_value_error(devel, aliases={"index.html": "devel"})
-    _expect_value_error(
-        {**devel, "coverage/latest": {"index.html": "x"}}, aliases={"latest": "devel"}
-    )
-    _expect_value_error(
-        {**devel, "coverage/release/v1": {"index.html": "x"}}, aliases={"release": "devel"}
-    )
+
+
+def test_assemble_skips_unusable_branches():
+    root = Path(tempfile.mkdtemp())
+    try:
+        page = {"index.html": "x"}
+        clone = _make_remote(
+            root,
+            {
+                "coverage/devel": page,
+                "coverage/v1.0.0": page,
+                "coverage/latest": page,
+                "coverage/stable/v1": page,
+                "coverage/index.html": page,
+                "coverage/a+b": page,
+            },
+        )
+        dest = root / "site"
+        versions = assemble.assemble(
+            clone, "origin", "coverage", dest, SITE, "devel",
+            {"latest": "devel", "stable": "v1.0.0"}, "Quality",
+        )
+        assert sorted(v.name for v in versions) == ["devel", "v1.0.0"]
+        assert sorted(p.name for p in dest.iterdir() if p.is_dir()) == [
+            "devel", "latest", "stable", "v1.0.0",
+        ]
+        assert '"../devel/"' in (dest / "latest" / "index.html").read_text()
+        assert "<h1>" in (dest / "index.html").read_text()
+    finally:
+        shutil.rmtree(root)
 
 
 def test_release_order():
