@@ -1,0 +1,81 @@
+name: "F´ quality site (assemble)"
+description: >
+  Assemble one GitHub Pages site from every baseline branch
+  (coverage/<ref-name>): each branch becomes the sub-directory <ref-name>/,
+  the root gets an index linking the versions, and links a version makes to
+  the site root are rewritten to stay in its sub-directory.  Deep links from
+  before the versioned layout are redirected to the default version.  The
+  caller uploads and deploys the output directory.  Needs a checkout of the
+  repository and permissions: { contents: read }.
+inputs:
+  working-directory:
+    description: "Repository checkout whose 'origin' remote holds the baseline branches"
+    required: false
+    default: "."
+  baseline-branch-prefix:
+    description: "Prefix of the baseline branches; <prefix>/<ref-name> is published at <ref-name>/"
+    required: false
+    default: "coverage"
+  output-directory:
+    description: "Directory the site is written to (replaced if it exists)"
+    required: false
+    default: ${{ runner.temp }}/fprime-site
+  site-url:
+    description: >
+      URL the site root is served at.  Default:
+      https://<owner>.github.io/<repository>.
+    required: false
+    default: ""
+  default-version:
+    description: "Version that deep links from before the versioned layout are redirected to"
+    required: false
+    default: "devel"
+  aliases:
+    description: >
+      Extra names for versions, as <alias>=<version> separated by commas or
+      newlines.  An alias redirects to its version.
+    required: false
+    default: "latest=devel"
+  title:
+    description: "Title of the index page"
+    required: false
+    default: "F´ Component Quality"
+
+outputs:
+  path:
+    description: "Directory holding the assembled site"
+    value: ${{ steps.assemble.outputs.path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Assemble site"
+      id: assemble
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/scripts
+        BASELINE_PREFIX: ${{ inputs.baseline-branch-prefix }}
+        OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
+        SITE_URL: ${{ inputs.site-url }}
+        DEFAULT_VERSION: ${{ inputs.default-version }}
+        ALIASES: ${{ inputs.aliases }}
+        TITLE: ${{ inputs.title }}
+        REPO_OWNER: ${{ github.repository_owner }}
+        REPO_NAME: ${{ github.event.repository.name }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      run: |
+        set -e
+        if [ -z "$SITE_URL" ]; then
+          SITE_URL="https://$(echo "$REPO_OWNER" | tr '[:upper:]' '[:lower:]').github.io/${REPO_NAME}"
+        fi
+        python3 "${SCRIPTS}/assemble.py" \
+          --repo . \
+          --prefix "$BASELINE_PREFIX" \
+          --dest "$OUTPUT_DIRECTORY" \
+          --site-url "$SITE_URL" \
+          --default "$DEFAULT_VERSION" \
+          --aliases "$ALIASES" \
+          --title "$TITLE" \
+          --repo-url "$REPO_URL"
+        echo "path=${OUTPUT_DIRECTORY}" >> "$GITHUB_OUTPUT"
