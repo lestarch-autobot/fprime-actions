@@ -36,6 +36,13 @@ inputs:
       newlines.  An alias redirects to its version.
     required: false
     default: "latest=devel"
+  exclude:
+    description: >
+      Versions not published, as name patterns (e.g. v4.3.*, release/*)
+      separated by commas or newlines.  Use it to stay under the 1 GB limit
+      of a GitHub Pages site.
+    required: false
+    default: ""
   title:
     description: "Title of the index page"
     required: false
@@ -60,6 +67,7 @@ runs:
         SITE_URL: ${{ inputs.site-url }}
         DEFAULT_VERSION: ${{ inputs.default-version }}
         ALIASES: ${{ inputs.aliases }}
+        EXCLUDE: ${{ inputs.exclude }}
         TITLE: ${{ inputs.title }}
         REPO_OWNER: ${{ github.repository_owner }}
         REPO_NAME: ${{ github.event.repository.name }}
@@ -76,6 +84,7 @@ runs:
           --site-url "$SITE_URL" \
           --default "$DEFAULT_VERSION" \
           --aliases "$ALIASES" \
+          --exclude "$EXCLUDE" \
           --title "$TITLE" \
           --repo-url "$REPO_URL"
         echo "path=${OUTPUT_DIRECTORY}" >> "$GITHUB_OUTPUT"

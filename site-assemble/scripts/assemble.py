@@ -17,6 +17,7 @@ No external dependencies.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import html
 import json
 import os
@@ -27,13 +28,16 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 TEXT_SUFFIXES = {".html", ".htm", ".md", ".json", ".txt", ".css", ".js", ".svg", ".xml"}
 RESERVED_NAMES = {"index.html", "404.html", "versions.json", ".nojekyll"}
+# the default version's image of this name is copied to the root for the 404 page
+NOT_FOUND_IMAGE = "*_404.png"
 VERSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
 RELEASE_TAG = re.compile(r"^v?(\d+(?:\.\d+)*)(.*)$")
 # GitHub Pages rejects a site above 1 GB
+SIZE_LIMIT_BYTES = 1024 * 1024 * 1024
 SIZE_WARNING_BYTES = 900 * 1024 * 1024
 URL_PATH_END = r"""[^\s"'<>)\]]*"""
 
@@ -69,19 +73,29 @@ def warn(message: str) -> None:
     print(f"{prefix}{message}")
 
 
-def usable_versions(versions: Iterable[Version], aliases: Dict[str, str]) -> List[Version]:
+def reserved(name: str) -> bool:
+    top = name.split("/")[0]
+    return top in RESERVED_NAMES or fnmatch.fnmatchcase(top, NOT_FOUND_IMAGE)
+
+
+def usable_versions(
+    versions: Iterable[Version], aliases: Dict[str, str], exclude: Iterable[str] = ()
+) -> List[Version]:
     """The versions that can be published; any other is skipped with a warning.
 
     A branch is skipped when its name is not usable as a site directory or
     collides with an alias, so that one stray branch does not stop the site.
     """
     for alias in aliases:
-        if not VERSION_NAME.match(alias) or alias.split("/")[0] in RESERVED_NAMES:
+        if not VERSION_NAME.match(alias) or reserved(alias):
             raise ValueError(f"alias not usable as a site directory: {alias!r}")
     usable = []
     for version in versions:
         name = version.name
-        if not VERSION_NAME.match(name) or name.split("/")[0] in RESERVED_NAMES:
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in exclude):
+            print(f"{name}: excluded")
+            continue
+        if not VERSION_NAME.match(name) or reserved(name):
             warn(f"skipped {version.branch}: its name is not usable as a site directory")
             continue
         collision = [
@@ -121,23 +135,37 @@ def export_version(repo: Path, remote: str, version: Version, dest: Path) -> Non
             pass
 
 
-def link_rewriter(site_url: str, version: str, kept_prefixes: Iterable[str]):
+def link_rewriter(
+    site_url: str, version: str, kept_prefixes: Iterable[str], tree: Optional[Path] = None
+):
     """Return a function rewriting site-root links in a text to ``<root>/<version>/``.
 
     A link that already names a published version or an alias (one of
-    ``kept_prefixes``) is a deliberate cross-version link and is left alone.
+    ``kept_prefixes``) is a deliberate cross-version link and is left alone,
+    unless ``tree`` (the version's own files) holds that path: then it is a
+    link to the version's own content.
     """
     parsed = urlparse(site_url)
     root_path = parsed.path.rstrip("/")
     absolute = re.escape(parsed.netloc + root_path)
     kept = sorted(kept_prefixes, key=len, reverse=True)
 
+    def own(location: str) -> bool:
+        if tree is None or not location:
+            return False
+        try:
+            return (tree / unquote(location)).exists()
+        except (OSError, ValueError):
+            return False
+
     def scoped(path: str) -> str:
         rest = path.lstrip("/")
-        for prefix in kept:
-            if rest == prefix or rest.startswith(prefix + "/"):
-                return path
-        return f"/{version}/{rest}" if rest else f"/{version}/"
+        location = re.split(r"[?#]", rest, maxsplit=1)[0].rstrip("/")
+        if not own(location):
+            for prefix in kept:
+                if location == prefix or location.startswith(prefix + "/"):
+                    return path
+        return f"/{version}/{rest}"
 
     def replace_absolute(match: "re.Match[str]") -> str:
         return match.group("base") + scoped(match.group("path") or "")
@@ -148,20 +176,30 @@ def link_rewriter(site_url: str, version: str, kept_prefixes: Iterable[str]):
     patterns = [
         (
             re.compile(
-                rf"(?P<base>(?:https?:)?//{absolute})(?:(?P<path>/{URL_PATH_END})|(?![\w.-]))",
+                # the root itself may end a sentence ("... github.io/repo.")
+                rf"(?P<base>(?:https?:)?//{absolute})"
+                rf"(?:(?P<path>/{URL_PATH_END})|(?![\w-])(?!\.[\w-]))",
                 re.IGNORECASE,
             ),
             replace_absolute,
         )
     ]
     if root_path:
+        rooted = re.escape(root_path)
         patterns.append(
             (
                 re.compile(
-                    rf"""(?P<attr>\b(?:href|src|action)\s*=\s*["']){re.escape(root_path)}"""
+                    rf"""(?P<attr>\b(?:href|src|action)\s*=\s*["']){rooted}"""
                     rf"""(?:(?P<path>/[^"']*)|(?=["'#?]))""",
                     re.IGNORECASE,
                 ),
+                replace_rooted,
+            )
+        )
+        patterns.append(
+            (
+                # Markdown link or image target
+                re.compile(rf"""(?P<attr>\]\(<?){rooted}(?:(?P<path>/[^\s)>]*)|(?=[\s)>#?]))"""),
                 replace_rooted,
             )
         )
@@ -289,21 +327,44 @@ def render_index(
     return "\n".join(out)
 
 
-def render_alias(target: str, depth: int) -> str:
-    """Page of an alias directory: go to the same place in the target version."""
-    relative = "../" * depth + target + "/"
+def render_alias(target: str, relative: str) -> str:
+    """Page of an alias directory: go to the same page of the target version."""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>Redirecting to {html.escape(target)}</title>
 <link rel="canonical" href="{html.escape(relative)}">
-<script>location.replace({json.dumps(relative)} + location.search + location.hash);</script>
+<script>location.replace({json.dumps(relative).replace("</", "<\\/")} + location.search + location.hash);</script>
 <meta http-equiv="refresh" content="0; url={html.escape(relative)}">
 </head>
 <body><a href="{html.escape(relative)}">{html.escape(target)}</a></body>
 </html>
 """
+
+
+def write_alias(dest: Path, alias: str, target: str) -> int:
+    """Write one redirect page per HTML page of the target; return their number.
+
+    Only a page can redirect: any other file of the alias is reached through
+    the 404 page's script.
+    """
+    alias_dir = dest / alias
+    target_dir = dest / target
+    pages = {Path("index.html")}
+    pages.update(
+        path.relative_to(target_dir)
+        for path in target_dir.rglob("*")
+        if path.suffix.lower() in {".html", ".htm"} and path.is_file()
+    )
+    for page in sorted(pages):
+        stub = alias_dir / page
+        up = "../" * (alias.count("/") + len(page.parts))
+        name = "" if page.name == "index.html" else quote(page.name)
+        folder = "".join(quote(part) + "/" for part in page.parts[:-1])
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(render_alias(target, f"{up}{target}/{folder}{name}"), encoding="utf-8")
+    return len(pages)
 
 
 NOT_FOUND_PAGE = """<!DOCTYPE html>
@@ -395,38 +456,57 @@ def assemble(
     aliases: Dict[str, str],
     title: str,
     repo_url: str = "",
+    exclude: Iterable[str] = (),
 ) -> List[Version]:
-    versions = usable_versions(list_versions(repo, remote, prefix), aliases)
-    names = [version.name for version in versions]
-    if default not in names:
+    candidates = list_versions(repo, remote, prefix)
+    if default not in [version.name for version in candidates]:
         raise ValueError(f"default version {default!r} has no baseline branch {prefix}/{default}")
+    versions = usable_versions(candidates, aliases, exclude)
+    if default not in [version.name for version in versions]:
+        raise ValueError(f"default version {default!r} is excluded or not usable")
+    # the default version first: its top-level names are the old deep links
+    versions.sort(key=lambda version: version.name != default)
 
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    kept = names + list(aliases)
+    kept = [version.name for version in versions] + list(aliases)
+    published = []
+    old_links = set()
     for version in versions:
+        if version.name.split("/")[0] in old_links:
+            warn(
+                f"skipped {version.branch}: its name is a top-level entry of {default!r}, "
+                "which links from before the versioned layout still address"
+            )
+            continue
         target = dest / version.name
         export_version(repo, remote, version, target)
         removed = remove_links(target)
-        changed = rewrite_tree(target, link_rewriter(site_url, version.name, kept))
+        changed = rewrite_tree(target, link_rewriter(site_url, version.name, kept, target))
+        if version.name == default:
+            old_links = {entry.name for entry in target.iterdir()}
+        published.append(version)
         print(
             f"{version.name}: {version.branch} @ {version.commit[:10]}, "
             f"{changed} file(s) relinked, {removed} symbolic link(s) dropped"
         )
+    versions = published
+    names = [version.name for version in versions]
+    for alias, target in aliases.items():
+        if target not in names:
+            raise ValueError(f"alias {alias!r} names a version that is not published: {target!r}")
 
     root_path = urlparse(site_url).path.rstrip("/")
     image = ""
-    for candidate in sorted((dest / default).glob("*_404.png")):
-        shutil.copyfile(candidate, dest / candidate.name)
-        image = candidate.name
-        break
+    for candidate in sorted((dest / default).glob(NOT_FOUND_IMAGE)):
+        if candidate.is_file():
+            shutil.copyfile(candidate, dest / candidate.name)
+            image = candidate.name
+            break
     for alias, target in aliases.items():
-        alias_dir = dest / alias
-        alias_dir.mkdir(parents=True)
-        (alias_dir / "index.html").write_text(
-            render_alias(target, alias.count("/") + 1), encoding="utf-8"
-        )
+        pages = write_alias(dest, alias, target)
+        print(f"{alias}: alias of {target}, {pages} redirect page(s)")
     (dest / "index.html").write_text(
         render_index(versions, aliases, default, title, repo_url), encoding="utf-8"
     )
@@ -452,6 +532,10 @@ def assemble(
     return versions
 
 
+def parse_list(text: str) -> List[str]:
+    return [item for item in re.split(r"[,\s]+", text.strip()) if item]
+
+
 def parse_aliases(text: str) -> Dict[str, str]:
     aliases = {}
     for item in re.split(r"[,\s]+", text.strip()):
@@ -473,6 +557,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--site-url", required=True, help="URL the site root is served at")
     parser.add_argument("--default", default="devel", help="version old deep links go to")
     parser.add_argument("--aliases", default="latest=devel", help="<alias>=<version>, ...")
+    parser.add_argument("--exclude", default="", help="version name patterns not published, ...")
     parser.add_argument("--title", default="F´ Component Quality")
     parser.add_argument("--repo-url", default="", help="repository URL, for commit links")
     args = parser.parse_args(argv)
@@ -489,13 +574,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             parse_aliases(args.aliases),
             args.title,
             args.repo_url.rstrip("/"),
+            parse_list(args.exclude),
         )
-    except (ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
         detail = getattr(error, "stderr", "") or ""
         print(f"site-assemble: {error} {detail}".rstrip(), file=sys.stderr)
         return 1
     size = tree_size(dest)
     print(f"site-assemble: {len(versions)} version(s), {size / 1048576:.0f} MiB in {dest}")
+    if size > SIZE_LIMIT_BYTES:
+        print(
+            f"site-assemble: the site is {size / 1048576:.0f} MiB and GitHub Pages rejects a "
+            "site above 1 GB; publish fewer versions with the 'exclude' input",
+            file=sys.stderr,
+        )
+        return 1
     if size > SIZE_WARNING_BYTES:
         warn(f"The site is {size / 1048576:.0f} MiB; GitHub Pages rejects a site above 1 GB.")
     return 0

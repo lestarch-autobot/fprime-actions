@@ -48,9 +48,11 @@ only, so run the workflow on the default branch whichever ref was published.
 1. Lists the branches `<baseline-branch-prefix>/*` of `origin` and extracts
    the tip of each into `<output-directory>/<ref-name>/`.
 2. Rewrites, in the text files of each version, links to the site root
-   (`https://<owner>.github.io/<repo>/...` and root-absolute
-   `href="/<repo>/..."`) so they stay in that version's sub-directory. A
-   link that already names a published version or an alias is left alone.
+   (`https://<owner>.github.io/<repo>/...`, root-absolute
+   `href="/<repo>/..."` and Markdown `](/<repo>/...)`) so they stay in that
+   version's sub-directory. A link that already names a published version
+   or an alias is a link to that version and is left alone, unless the
+   version's own files hold that path.
 3. Writes at the root:
    * `index.html` &mdash; the versions, grouped as development, releases
      (newest first) and branches;
@@ -59,14 +61,30 @@ only, so run the workflow on the default branch whichever ref was published.
      path under no published version (a deep link from before the versioned
      layout, e.g. `<site>/Svc/PrmDb/checks/index.html`) to the default
      version;
-   * `<alias>/index.html` &mdash; a redirect to the version the alias names.
+   * `<alias>/` &mdash; one redirect page per HTML page of the version the
+     alias names, to that page.
 
-A baseline branch whose name is not usable as a site directory, or collides
-with an alias, is skipped with a warning; the rest of the site is published.
+A baseline branch is skipped with a warning, and the rest of the site is
+published, when its name:
 
-An alias is a redirect, not a copy: a Pages artifact may not contain
-symbolic links, and a site is limited to 1 GB. The action prints the site's
-size and warns above 900 MiB.
+* is not usable as a site directory, or is one the root needs
+  (`index.html`, `404.html`, `versions.json`, `*_404.png`);
+* collides with an alias;
+* is a top-level entry of the default version (e.g. `coverage/Svc`): links
+  from before the versioned layout address that path.
+
+## Limits
+
+* Redirects are made by pages. A deep link from before the versioned
+  layout, and a file under an alias that is not an HTML page (e.g.
+  `latest/Svc/PrmDb/checks/summary.json`), are redirected by the script of
+  `404.html`: a client that runs no JavaScript (`curl`, a link checker) gets
+  the HTTP status 404 for them. Tools should address the version
+  (`devel/...`).
+* An alias is a set of redirects, not a copy: a Pages artifact may not
+  contain symbolic links, and a site is limited to 1 GB. The action prints
+  the site's size, warns above 900 MiB and fails above 1 GB; publish fewer
+  versions with `exclude`.
 
 ## Inputs
 
@@ -78,6 +96,7 @@ size and warns above 900 MiB.
 | `site-url` | `https://<owner>.github.io/<repo>` | URL the site root is served at. |
 | `default-version` | `devel` | Version old deep links are redirected to. |
 | `aliases` | `latest=devel` | `<alias>=<version>`, separated by commas or newlines. |
+| `exclude` | | Versions not published: name patterns (`v4.3.*`, `release/*`), separated by commas or newlines. |
 | `title` | `F´ Component Quality` | Title of the index page. |
 
 ## Outputs

@@ -234,6 +234,99 @@ def test_assemble_skips_unusable_branches():
         shutil.rmtree(root)
 
 
+def test_rewrite_other_link_forms():
+    rewrite = assemble.link_rewriter(SITE, "v4.4.0", KEPT)
+    # the root ending a sentence
+    assert rewrite("see https://nasa.github.io/fprime.") == (
+        "see https://nasa.github.io/fprime/v4.4.0/."
+    )
+    assert rewrite("https://nasa.github.io/fprime.example/x") == (
+        "https://nasa.github.io/fprime.example/x"
+    )
+    # a version name followed by a fragment or a query is still that version
+    for link in ["https://nasa.github.io/fprime/devel#top", "https://nasa.github.io/fprime/devel?x=1"]:
+        assert rewrite(link) == link, link
+    assert rewrite("https://nasa.github.io/fprime/Svc#top") == (
+        "https://nasa.github.io/fprime/v4.4.0/Svc#top"
+    )
+    # Markdown targets
+    assert rewrite("[c](/fprime/Svc/A/index.html) ![i](</fprime/a.png>) [r](/fprime)") == (
+        "[c](/fprime/v4.4.0/Svc/A/index.html) ![i](</fprime/v4.4.0/a.png>) [r](/fprime/v4.4.0/)"
+    )
+    for link in ["[c](/fprime/devel/x.html)", "[c](/fprimeX/a)", "[c](/other/a)"]:
+        assert rewrite(link) == link, link
+
+
+def test_rewrite_prefers_the_versions_own_files():
+    root = Path(tempfile.mkdtemp())
+    try:
+        (root / "release" / "v4.4.x").mkdir(parents=True)
+        (root / "release" / "v4.4.x" / "page.html").write_text("x")
+        rewrite = assemble.link_rewriter(SITE, "devel", KEPT, root)
+        assert rewrite("https://nasa.github.io/fprime/release/v4.4.x/page.html?a#b") == (
+            "https://nasa.github.io/fprime/devel/release/v4.4.x/page.html?a#b"
+        )
+        kept = "https://nasa.github.io/fprime/release/v4.4.x/other.html"
+        assert rewrite(kept) == kept
+    finally:
+        shutil.rmtree(root)
+
+
+def test_assemble_skips_names_the_root_or_old_links_need():
+    root = Path(tempfile.mkdtemp())
+    try:
+        page = {"index.html": "x"}
+        clone = _make_remote(
+            root,
+            {
+                "coverage/devel": {
+                    "index.html": "x",
+                    "ingenuity_404.png": "png",
+                    "Svc/A/sdd.md": "[c](https://nasa.github.io/fprime/Svc/A/index.html)",
+                    "Svc/A/index.html": "x",
+                },
+                "coverage/ingenuity_404.png": page,
+                "coverage/Svc": page,
+                "coverage/v1.0.0": page,
+                "coverage/v2.0.0": page,
+            },
+        )
+        dest = root / "site"
+        versions = assemble.assemble(
+            clone, "origin", "coverage", dest, SITE, "devel", {"latest": "devel"}, "Quality",
+            exclude=["v1.*"],
+        )
+        assert sorted(v.name for v in versions) == ["devel", "v2.0.0"]
+        assert (dest / "ingenuity_404.png").is_file()
+        assert not (dest / "Svc").exists() and not (dest / "v1.0.0").exists()
+        assert (dest / "devel" / "Svc" / "A" / "sdd.md").read_text() == (
+            "[c](https://nasa.github.io/fprime/devel/Svc/A/index.html)"
+        )
+        # one redirect page per page of the alias's version, to the same page
+        assert sorted(str(p.relative_to(dest / "latest")) for p in (dest / "latest").rglob("*.html")) == [
+            "Svc/A/index.html", "index.html",
+        ]
+        assert '"../../../devel/Svc/A/"' in (dest / "latest" / "Svc" / "A" / "index.html").read_text()
+        assert not (dest / "latest" / "ingenuity_404.png").exists()
+    finally:
+        shutil.rmtree(root)
+
+
+def test_main_fails_above_the_size_limit():
+    root = Path(tempfile.mkdtemp())
+    limit = assemble.SIZE_LIMIT_BYTES
+    try:
+        clone = _make_remote(root, {"coverage/devel": {"index.html": "x" * 2000}})
+        arguments = ["--repo", str(clone), "--dest", str(root / "site"), "--site-url", SITE]
+        assert assemble.main(arguments) == 0
+        assemble.SIZE_LIMIT_BYTES = 1000
+        assert assemble.main(arguments) == 1
+        assert assemble.main(arguments + ["--exclude", "devel"]) == 1
+    finally:
+        assemble.SIZE_LIMIT_BYTES = limit
+        shutil.rmtree(root)
+
+
 def test_release_order():
     names = ["v4.4.0", "v4.10.0", "v4.4.2", "v4.3.0", "v4.4.0a1", "devel", "release/v4.4.x", "main"]
     versions = [assemble.Version(name, "", "") for name in names]
