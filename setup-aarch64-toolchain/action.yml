@@ -19,7 +19,7 @@ runs:
       mkdir -p "${{ inputs.location }}"
       curl -Ls "${{ inputs.toolchain-url }}" | tar -JC "${{ inputs.location }}" --strip-components=1 -x
       "${{ inputs.location }}/bin/aarch64-none-linux-gnu-gcc" -v
-      export "ARM_TOOLS_PATH=${{ inputs.location }}" >> $GITHUB_ENV
+      echo "ARM_TOOLS_PATH=${{ inputs.location }}" >> $GITHUB_ENV
       echo "${{ inputs.location }}/bin" >> $GITHUB_PATH
 
   - name: Verify compiler is in PATH
