@@ -6,6 +6,15 @@ set -uo pipefail
 
 # Namespace by deployment name
 INSTALL_DIR="${HOME}/fprime-soak-${DEPLOYMENT_NAME}"
+
+# A deployment that conducts its own soak judges it too: one command, whose output is the summary
+if [ -n "${JUDGE_COMMAND:-}" ]; then
+  cd "${INSTALL_DIR}" || { echo "::error::No soak is set up at ${INSTALL_DIR}"; exit 1; }
+  # pipefail: a judge that fails ahead of a pipe still fails. A judge that hangs is ended.
+  PATH="${INSTALL_DIR}/venv/bin:${PATH}" timeout "${JUDGE_TIMEOUT_S:-900}" bash -o pipefail -c "${JUDGE_COMMAND}" \
+    | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit "${PIPESTATUS[0]}"
+fi
 DICT=$(ls "${INSTALL_DIR}"/dict/*TopologyDictionary.json)
 
 # Analyze accumulated telemetry. Prefers GDS text logs; ComLogger is fallback.

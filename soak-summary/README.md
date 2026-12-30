@@ -16,6 +16,7 @@ found.
 | Input             | Default      | Description                                                              |
 |-------------------|--------------|--------------------------------------------------------------------------|
 | `deployment-name` | *(required)* | Must match the `deployment-name` given to `soak-setup` for correct namespacing. |
+| `summary-command` | `""`         | Command that prints the summary in place of the `soak.log` summary. Runs in the install directory with the soak venv first on `PATH`; its output is the step summary. The step fails when the command does, so give one that fails only when it cannot summarize. |
 
 ## Usage
 
