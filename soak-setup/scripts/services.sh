@@ -14,8 +14,16 @@ case "${SERVICE_SCOPE}" in
   *) echo "::error::Unknown service-scope: ${SERVICE_SCOPE} (system or user)"; exit 1 ;;
 esac
 
+# A CI runner that is itself a system service has no user session: name the user's runtime directory, where
+# `systemctl --user` finds the bus of the lingering user
+HOST_ENV=""
+if [ "${SERVICE_SCOPE}" = user ]; then
+  # shellcheck disable=SC2016  # expanded on the host of the command
+  HOST_ENV='export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
+fi
+
 # on <prefix> <command>: run the command on the host
-on() { local prefix="$1"; shift; if [ -z "${prefix}" ]; then bash -c "$*"; else ${prefix} "$*"; fi; }
+on() { local prefix="$1"; shift; if [ -z "${prefix}" ]; then bash -c "${HOST_ENV}$*"; else ${prefix} "${HOST_ENV}$*"; fi; }
 
 # render_unit <template> <user>: the unit file on stdout, still holding the __NAME__ fields of its caller
 render_unit() {
