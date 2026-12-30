@@ -1,0 +1,96 @@
+name: 'Enable ccache'
+description: 'Install and enable ccache backed by the GitHub Actions cache'
+inputs:
+  max-size:
+    description: "Maximum size of the compiler cache"
+    required: false
+    default: "800M"
+  key-suffix:
+    description: "Extra cache key discriminator (e.g. a matrix value) so parallel matrix legs keep separate caches"
+    required: false
+    default: ""
+  cache-name:
+    description: "Cache name used in the key in place of '<workflow>-<job>'; lets a workflow that never saves a cache (e.g. pull_request only) restore the one another workflow saves"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+  - name: "Install ccache"
+    run: |
+      if ! command -v ccache > /dev/null 2>&1
+      then
+          # Containers commonly run as root without sudo
+          SUDO=""
+          if [ "$(id -u)" != "0" ]
+          then
+              SUDO="sudo"
+          fi
+          if [ "${RUNNER_OS}" = "macOS" ]
+          then
+              brew install ccache
+          elif command -v apt-get > /dev/null 2>&1
+          then
+              ${SUDO} apt-get install -y ccache
+          elif command -v dnf > /dev/null 2>&1
+          then
+              # RHEL-family containers: ccache comes from EPEL, which the caller must enable
+              ${SUDO} dnf install -y ccache
+          else
+              echo "::error::ccache is not installed and no supported package manager was found"
+              exit 1
+          fi
+      fi
+    shell: bash
+  # CMake (>= 3.17) reads the CMAKE_<LANG>_COMPILER_LAUNCHER environment
+  # variables at generate time, so exporting them here enables ccache for
+  # every subsequent fprime-util generate/build without build-system changes.
+  # CCACHE_DIR is in RUNNER_TEMP so the workspace-relative archive restores on every runner layout.
+  - name: "Configure ccache"
+    run: |
+      echo "CCACHE_DIR=${RUNNER_TEMP}/ccache" >> $GITHUB_ENV
+      echo "CCACHE_MAXSIZE=${{ inputs.max-size }}" >> $GITHUB_ENV
+      echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+      echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+    shell: bash
+  # GitHub scopes caches saved from a pull_request run to that PR's merge
+  # ref, so they are invisible to every other PR and only crowd out the
+  # repository's shared 10 GB cache quota.  PR runs therefore restore-only,
+  # falling back (via restore-keys) to the cache seeded from the default
+  # branch (nightly schedule / push / dispatch runs), which every PR can
+  # read.  Non-PR runs use the full cache action: its exact key is unique
+  # per run so the post-job save always stores an updated cache.
+  - name: "Cache compiler output (restore only)"
+    if: github.event_name == 'pull_request'
+    uses: actions/cache/restore@v4
+    with:
+      path: ${{ runner.temp }}/ccache
+      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-${{ github.run_id }}
+      restore-keys: |
+        ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
+  - name: "Cache compiler output"
+    if: github.event_name != 'pull_request'
+    uses: actions/cache@v4
+    with:
+      path: ${{ runner.temp }}/ccache
+      key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-${{ github.run_id }}
+      restore-keys: |
+        ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
+  # Every non-PR run saves a new copy under a run-unique key and nothing removes the
+  # previous ones: they pile up and push other caches out of the repository's quota.
+  # Delete them all, including the copy just restored: this run saves its successor, so
+  # one copy is stored per cache. Until that save, and if this job fails, no copy exists
+  # and runs starting in that window build cold.
+  # Needs "actions: write" in the calling workflow; without it this step only warns.
+  - name: "Prune superseded caches"
+    if: github.event_name != 'pull_request'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CACHE_PREFIX: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-name || format('{0}-{1}', github.workflow, github.job) }}${{ inputs.key-suffix }}-
+    # GITHUB_ACTION_PATH, unlike the github.action_path expression, is valid inside a job
+    # container. Pruning is housekeeping: it must never fail the job.
+    run: python3 "${GITHUB_ACTION_PATH}/prune.py" || echo "::warning::Could not run the ccache prune script"
+    shell: bash
+  - name: "Reset ccache statistics"
+    run: ccache -z
+    shell: bash

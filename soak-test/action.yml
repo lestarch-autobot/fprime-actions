@@ -1,0 +1,20 @@
+name: "F´ Soak Test"
+description: "Analyze accumulated soak telemetry for FATALs/degradation, then run integration tests against the persistent GDS"
+inputs:
+  deployment-name:
+    description: "Deployment name (must match soak-setup deployment-name for correct namespacing)"
+    required: true
+  judge-command:
+    description: "Command that judges the soak, in place of the telemetry monitor and the integration tests. Runs in the install directory with the soak virtualenv first on PATH; its output is the step summary and its exit code the verdict."
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: "Run soak test"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        DEPLOYMENT_NAME: ${{ inputs.deployment-name }}
+        JUDGE_COMMAND: ${{ inputs.judge-command }}
+      run: ${{ github.action_path }}/scripts/test.sh

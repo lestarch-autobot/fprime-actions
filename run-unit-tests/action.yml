@@ -21,6 +21,10 @@ inputs:
     description: "If 'true' (default), run the unit tests after generating and building. Set to 'false' to only generate and build (useful when the coverage action will run tests with gcovr instead)."
     required: false
     default: "true"
+  junit-output:
+    description: "If set, the absolute path ctest writes a JUnit report of the run to (read by checklist-evidence, kind 'unit-tests')"
+    required: false
+    default: ""
 runs:
   using: "composite"
   steps:
@@ -69,6 +73,7 @@ runs:
         CTEST_OUTPUT_ON_FAILURE: "1"
         JOBS_INPUT: ${{ inputs.jobs }}
         TARGET_PLATFORM: ${{ inputs.target-platform }}
+        JUNIT_OUTPUT: ${{ inputs.junit-output }}
       run: |
         JOBS_FLAG=""
         if [ "${JOBS_INPUT}" = "random" ]; then
@@ -86,4 +91,4 @@ runs:
         else
           VERBOSE_FLAG=
         fi
-        fprime-util check --all ${JOBS_FLAG} ${VERBOSE_FLAG} ${TARGET_PLATFORM} --pass-through --output-on-failure
+        fprime-util check --all ${JOBS_FLAG} ${VERBOSE_FLAG} ${TARGET_PLATFORM} --pass-through --output-on-failure ${JUNIT_OUTPUT:+--output-junit "${JUNIT_OUTPUT}"}

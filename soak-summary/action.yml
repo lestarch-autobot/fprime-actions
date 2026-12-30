@@ -1,0 +1,36 @@
+name: "F´ Soak Summary"
+description: "Read the persistent soak log and print a formatted summary of every event and alert since the soak started."
+
+inputs:
+  deployment-name:
+    description: "Deployment name (must match soak-setup deployment-name)."
+    required: true
+  summary-command:
+    description: "Command that prints the summary, in place of the soak log summary. Runs in the install directory with the soak virtualenv first on PATH; its output is the step summary. The step fails when the command does."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Summarize soak log"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        DEPLOYMENT_NAME: ${{ inputs.deployment-name }}
+        SUMMARY_COMMAND: ${{ inputs.summary-command }}
+      run: |
+        INSTALL_DIR="${HOME}/fprime-soak-${DEPLOYMENT_NAME}"
+        if [ -n "${SUMMARY_COMMAND}" ]; then
+          cd "${INSTALL_DIR}" || { echo "::error::No soak is set up at ${INSTALL_DIR}"; exit 1; }
+          PATH="${INSTALL_DIR}/venv/bin:${PATH}" bash -o pipefail -c "${SUMMARY_COMMAND}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          exit "${PIPESTATUS[0]}"
+        fi
+        SOAK_LOG="${INSTALL_DIR}/soak.log"
+
+        if [ ! -f "${SOAK_LOG}" ]; then
+          echo "::error::Persistent soak log not found: ${SOAK_LOG}"
+          exit 1
+        fi
+
+        python3 "${ACTION_PATH}/scripts/soak_summary.py" --soak-log "${SOAK_LOG}"

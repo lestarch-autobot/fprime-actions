@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# Periodic soak test
+
+set -uo pipefail
+
+# Namespace by deployment name
+INSTALL_DIR="${HOME}/fprime-soak-${DEPLOYMENT_NAME}"
+
+# A deployment that conducts its own soak judges it too: one command, whose output is the summary
+if [ -n "${JUDGE_COMMAND:-}" ]; then
+  cd "${INSTALL_DIR}" || { echo "::error::No soak is set up at ${INSTALL_DIR}"; exit 1; }
+  # pipefail: a judge that fails ahead of a pipe still fails. A judge that hangs is ended.
+  PATH="${INSTALL_DIR}/venv/bin:${PATH}" timeout "${JUDGE_TIMEOUT_S:-900}" bash -o pipefail -c "${JUDGE_COMMAND}" \
+    | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit "${PIPESTATUS[0]}"
+fi
+DICT=$(ls "${INSTALL_DIR}"/dict/*TopologyDictionary.json)
+
+# Analyze accumulated telemetry. Prefers GDS text logs; ComLogger is fallback.
+echo "[INFO] Analyzing soak telemetry"
+"${INSTALL_DIR}/venv/bin/python" "${ACTION_PATH}/scripts/soak_monitor.py" \
+  --dictionary "${DICT}" \
+  --gds-logs "${INSTALL_DIR}/gds-logs" \
+  --com-logs "${INSTALL_DIR}/ComLoggerFiles" \
+  --soak-log "${INSTALL_DIR}/soak.log"
+monitor_rc=$?
+
+# Run the deployment's integration tests.
+echo "[INFO] Running integration tests"
+cd "${INSTALL_DIR}/test"
+. "${INSTALL_DIR}/venv/bin/activate"
+
+# Use namespaced ZMQ sockets so tests connect to the correct GDS
+ZMQ_IN="ipc:///tmp/fprime-server-${DEPLOYMENT_NAME}-in"
+ZMQ_OUT="ipc:///tmp/fprime-server-${DEPLOYMENT_NAME}-out"
+
+# If the deployment ships an int_config.json forward it to pytest 
+DEPLOYMENT_CONFIG_ARGS=()
+if [ -f "${INSTALL_DIR}/test/int_config.json" ]; then
+  DEPLOYMENT_CONFIG_ARGS=(--deployment-config "${INSTALL_DIR}/test/int_config.json")
+fi
+
+# Override pytest's default python_files=test_*.py so deployments that name
+# tests <something>_integration_tests.py (e.g. led-blinker) still get collected.
+pytest -o python_files='*.py' \
+  --dictionary "${DICT}" \
+  --zmq-transport "${ZMQ_IN}" "${ZMQ_OUT}" \
+  "${DEPLOYMENT_CONFIG_ARGS[@]}"
+pytest_rc=$?
+
+# Exit with proper return value
+if [ "${monitor_rc}" -ne 0 ]; then
+  exit "${monitor_rc}"
+fi
+if [ "${pytest_rc}" -ne 0 ]; then
+  exit "${pytest_rc}"
+fi
+
+echo "[INFO] Soak test passed"

@@ -18,6 +18,42 @@ inputs:
     description: "Parallel job count: a number, 'random' (1-32), or empty to omit -j"
     required: false
     default: ""
+  strict:
+    description: >
+      When 'true', fail the action if any module's UT/coverage build fails.
+      Default 'false' so individual module failures surface as missing
+      summary.json (rendered as "no coverage" in the PR comment / catalog)
+      without failing the whole CI job.
+    required: false
+    default: "false"
+  debug:
+    description: >
+      When 'true', forward gcovr's verbose output (-v) for the global and
+      per-module steps.  Useful for diagnosing slow or stuck coverage runs.
+    required: false
+    default: "false"
+  mode:
+    description: >
+      'check' (default) builds/runs unit tests then gcovr per module.
+      'coverage' runs gcovr only, splitting coverage data already on disk
+      (e.g. from an instrumented integration-test run) per module without
+      re-running any tests.
+    required: false
+    default: "check"
+  project-root:
+    description: >
+      CMake project root passed to fprime-util (-r) in 'coverage' mode:
+      the deployment project that owns the instrumented build cache
+      (e.g. the Ref deployment's project directory).
+    required: false
+    default: ""
+  include-autocoder-modules:
+    description: >
+      When 'true', also list autocoder-only modules (no hand-written C/C++
+      source, e.g. types/ports-only modules) in coverage listings.  Off by
+      default.
+    required: false
+    default: "false"
 outputs:
   modules-jsonl:
     description: "Path to the JSON-Lines file listing discovered modules"
@@ -32,17 +68,25 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        INCLUDE_AUTOCODER: ${{ inputs.include-autocoder-modules }}
       run: |
-        python3 "${ACTION_PATH}/scripts/discover.py" --root . > modules.jsonl
+        DISCOVER_FLAGS=""
+        if [ "${INCLUDE_AUTOCODER}" = "true" ]; then
+          DISCOVER_FLAGS="--include-autocoder-only"
+        fi
+        python3 "${ACTION_PATH}/scripts/discover.py" --root . ${DISCOVER_FLAGS} > modules.jsonl
         echo "modules-jsonl=$(pwd)/modules.jsonl" >> "$GITHUB_OUTPUT"
         echo "Discovered $(wc -l < modules.jsonl) modules"
 
-    - name: "Global coverage (fprime-util check --all --coverage)"
+    - name: "Global coverage"
       working-directory: ${{ inputs.working-directory }}
       shell: bash
       env:
         JOBS_INPUT: ${{ inputs.jobs }}
         TARGET_PLATFORM: ${{ inputs.target-platform }}
+        MODE: ${{ inputs.mode }}
+        PROJECT_ROOT: ${{ inputs.project-root }}
+        DEBUG: ${{ inputs.debug }}
       run: |
         JOBS_FLAG=""
         if [ "${JOBS_INPUT}" = "random" ]; then
@@ -51,8 +95,34 @@ runs:
         elif [ -n "${JOBS_INPUT}" ]; then
           JOBS_FLAG="-j${JOBS_INPUT}"
         fi
-        fprime-util check --all --coverage ${JOBS_FLAG} ${TARGET_PLATFORM} \
-          --pass-through --json-summary coverage/summary.json
+        VERBOSE_FLAG=""
+        if [ "${DEBUG}" = "true" ]; then
+          VERBOSE_FLAG="-v"
+        fi
+        # --gcov-ignore-parse-errors handles the known gcov-11 counter
+        # overflow (gcc#68080) defensively.  With gcov-12+ it should
+        # never fire, but it's cheap insurance against future toolchain
+        # regressions.
+        BASE_CMD="check --all --coverage"
+        ROOT_FLAG=""
+        CACHE_FLAG=""
+        EXTRA_FILTER=""
+        if [ "${MODE}" = "coverage" ]; then
+          # --existing: reuse coverage data already on disk, no test run
+          BASE_CMD="check --all --coverage --existing"
+          # The deployment's normal (non-ut) build cache holds the data
+          CACHE_FLAG="--build-cache ${PROJECT_ROOT}/build-fprime-automatic-${TARGET_PLATFORM:-native}"
+          # The global gcovr filter is the deployment project's root; also
+          # include this working tree so framework modules are reported.
+          EXTRA_FILTER="--filter $(pwd)"
+        fi
+        if [ -n "${PROJECT_ROOT}" ]; then
+          ROOT_FLAG="-r ${PROJECT_ROOT}"
+        fi
+        fprime-util ${BASE_CMD} ${JOBS_FLAG} ${TARGET_PLATFORM} ${ROOT_FLAG} ${CACHE_FLAG} \
+          --pass-through --json-summary coverage/summary.json \
+          --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+          ${EXTRA_FILTER} ${VERBOSE_FLAG}
 
     - name: "Per-module coverage"
       working-directory: ${{ inputs.working-directory }}
@@ -61,8 +131,29 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         TARGET_PLATFORM: ${{ inputs.target-platform }}
         MODULES_JSONL: ${{ steps.discover.outputs.modules-jsonl }}
+        MODE: ${{ inputs.mode }}
+        PROJECT_ROOT: ${{ inputs.project-root }}
+        STRICT: ${{ inputs.strict }}
+        DEBUG: ${{ inputs.debug }}
       run: |
+        STRICT_FLAG=""
+        if [ "${STRICT}" = "true" ]; then
+          STRICT_FLAG="--strict"
+        fi
+        DEBUG_FLAG=""
+        if [ "${DEBUG}" = "true" ]; then
+          DEBUG_FLAG="--debug"
+        fi
+        BUILD_CACHE=""
+        if [ "${MODE}" = "coverage" ]; then
+          BUILD_CACHE="${PROJECT_ROOT}/build-fprime-automatic-${TARGET_PLATFORM:-native}"
+        fi
         python3 "${ACTION_PATH}/scripts/run_coverage.py" \
           --root . \
           --modules-jsonl "$MODULES_JSONL" \
-          --target-platform "${TARGET_PLATFORM}"
+          --target-platform "${TARGET_PLATFORM}" \
+          --mode "${MODE}" \
+          --project-root "${PROJECT_ROOT}" \
+          --build-cache "${BUILD_CACHE}" \
+          ${STRICT_FLAG} \
+          ${DEBUG_FLAG}

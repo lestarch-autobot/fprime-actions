@@ -28,17 +28,30 @@ import discover  # noqa: E402
 import compare  # noqa: E402
 import mirror  # noqa: E402
 import catalog  # noqa: E402
+import codeql_findings  # noqa: E402
+import fetch_dismissed_alerts  # noqa: E402
 from _summary import Summary, load_summary  # noqa: E402
+from _config import coverage_thresholds, load_config  # noqa: E402
+from _tiers import CoverageThresholds, codeql_tier, coverage_tier, normalize_severity  # noqa: E402
 
 
-def _make_module(root: Path, path: str, *, with_ut: bool = True) -> Path:
+def _make_module(
+    root: Path,
+    path: str,
+    *,
+    with_ut: bool = True,
+    with_cpp: bool = True,
+    register: str = "register_fprime_module",
+) -> Path:
     """Create a fake F´ module dir with a CMakeLists.txt that triggers discovery."""
     mod_dir = root / path
     mod_dir.mkdir(parents=True, exist_ok=True)
-    body = ["set(SOURCE_FILES foo.cpp)", "register_fprime_module()"]
+    body = ["set(SOURCE_FILES foo.cpp)", f"{register}()"]
     if with_ut:
         body.append("register_fprime_ut()")
     (mod_dir / "CMakeLists.txt").write_text("\n".join(body) + "\n", encoding="utf-8")
+    if with_cpp:
+        (mod_dir / "Foo.cpp").write_text("int foo() { return 0; }\n", encoding="utf-8")
     return mod_dir
 
 
@@ -81,10 +94,89 @@ def test_discover_finds_modules_and_ut_flag():
         )
 
         result = sorted(discover.discover(root))
-        assert ("Drv/LinuxGpio", False) in result, result
-        assert ("Svc/CmdDispatcher", True) in result, result
-        assert ("Fw/Cmd", True) in result, result
-        assert not any(p.startswith("Decoy") for p, _ in result), result
+        assert ("Drv/LinuxGpio", False, True) in result, result
+        assert ("Svc/CmdDispatcher", True, True) in result, result
+        assert ("Fw/Cmd", True, True) in result, result
+        assert not any(p.startswith("Decoy") for p, _, _ in result), result
+
+
+def test_discover_leaves_out_configured_directories():
+    import io as _io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _make_module(root, "Svc/CmdDispatcher", with_ut=True)
+        _make_module(root, "FppTestProject/FppTest/array", with_ut=True)
+        _make_module(root, "FppTestProjectX/Keep", with_ut=False)
+        _make_module(root, "cmake", with_ut=False, with_cpp=False)
+        _make_module(root, "cmake/test/data/lib", with_ut=False)
+        exclude = ["FppTestProject", "cmake/test"]
+        paths = [p for p, _, _ in discover.discover(root, exclude)]
+        assert sorted(paths) == ["FppTestProjectX/Keep", "Svc/CmdDispatcher", "cmake"], paths
+        # an excluded module still owns its files: cmake has no C++ of its own
+        assert ("cmake", False, False) in list(discover.discover(root, exclude))
+
+        (root / ".github").mkdir()
+        (root / ".github" / "module-checklist.yml").write_text(
+            json.dumps({"modules": {"exclude": ["/FppTestProject/", "cmake/test", 7]}}), encoding="utf-8"
+        )
+        out = _io.StringIO()
+        with redirect_stdout(out), redirect_stderr(_io.StringIO()):
+            assert discover.main(["--root", str(root)]) == 0
+        listed = [json.loads(line)["path"] for line in out.getvalue().splitlines()]
+        assert sorted(listed) == ["FppTestProjectX/Keep", "Svc/CmdDispatcher"], listed
+
+
+def test_discover_finds_library_modules():
+    # Modules registered via register_fprime_library (e.g. Utils/Hash) count too.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _make_module(root, "Utils/Hash", with_ut=True, register="register_fprime_library")
+        _make_module(root, "Some/Lib", with_ut=False, register="register_fprime_library")
+
+        result = sorted(discover.discover(root))
+        assert ("Utils/Hash", True, True) in result, result
+        assert ("Some/Lib", False, True) in result, result
+
+
+def test_discover_excludes_autocoder_only_modules_by_default():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _make_module(root, "Svc/CmdDispatcher", with_ut=True)
+        # Autocoder-only: registers a module but has no C/C++ source (FPP only)
+        ports = _make_module(root, "Fw/TypesOnly", with_ut=False, with_cpp=False)
+        (ports / "Types.fpp").write_text("module Fw {}\n", encoding="utf-8")
+        # Parent whose only C++ lives in a nested module is autocoder-only too
+        _make_module(root, "Svc/Parent", with_ut=False, with_cpp=False)
+        _make_module(root, "Svc/Parent/Child", with_ut=False)
+
+        result = sorted(discover.discover(root))
+        assert ("Fw/TypesOnly", False, False) in result, result
+        assert ("Svc/Parent", False, False) in result, result
+        assert ("Svc/Parent/Child", False, True) in result, result
+
+        # CLI: excluded by default, included with --include-autocoder-only
+        import io as _io
+        from contextlib import redirect_stdout
+
+        def run(argv):
+            out = _io.StringIO()
+            with redirect_stdout(out), redirect_stderr(_io.StringIO()):
+                assert discover.main(argv) == 0
+            return [json.loads(l) for l in out.getvalue().splitlines() if l.strip()]
+
+        default_paths = {r["path"] for r in run(["--root", str(root)])}
+        assert "Fw/TypesOnly" not in default_paths
+        assert "Svc/Parent" not in default_paths
+        assert {"Svc/CmdDispatcher", "Svc/Parent/Child"} <= default_paths
+
+        all_records = run(["--root", str(root), "--include-autocoder-only"])
+        all_paths = {r["path"] for r in all_records}
+        assert {"Fw/TypesOnly", "Svc/Parent"} <= all_paths
+        by_path = {r["path"]: r for r in all_records}
+        assert by_path["Fw/TypesOnly"]["has_cpp"] is False
+        assert by_path["Svc/CmdDispatcher"]["has_cpp"] is True
 
 
 def test_discover_ignores_commented_out_calls():
@@ -110,6 +202,8 @@ def test_summary_load_parses_gcovr_json():
     assert s is not None
     assert s.line.covered == 392 and s.line.total == 400
     assert s.line.percent == 98.0
+    assert s.function.covered == 28 and s.function.total == 30
+    assert s.function.percent == 93.33
     assert s.branch.percent == 87.5
 
 
@@ -204,6 +298,77 @@ def test_mirror_module_is_idempotent():
         assert (dest / mod_path / "coverage" / "summary.json").is_file()
 
 
+def _mirror_all(source: Path, dest: Path, records: list[dict]) -> None:
+    """Mirror module + global coverage from source into dest (baseline tree)."""
+    mirror.mirror_global(source=source, dest=dest, subdir="coverage")
+    for rec in records:
+        mirror.mirror_module(
+            source=source, dest=dest, module_path=rec["path"],
+            has_ut=rec["has_ut"], subdir="coverage",
+        )
+
+
+def test_tier_computation():
+    thresholds = CoverageThresholds()
+    assert coverage_tier(98.0, True, thresholds) == "platinum"
+    assert coverage_tier(95.0, True, thresholds) == "platinum"
+    assert coverage_tier(92.0, True, thresholds) == "gold"
+    assert coverage_tier(85.0, True, thresholds) == "silver"
+    assert coverage_tier(60.0, True, thresholds) == "bronze"
+    assert coverage_tier(100.0, False, thresholds) == "bronze"  # no coverage is bronze
+    custom = CoverageThresholds(platinum=99.0, gold=97.0, silver=50.0)
+    assert coverage_tier(98.0, True, custom) == "gold"
+    assert coverage_tier(60.0, True, custom) == "silver"
+
+    assert codeql_tier(None) == "platinum"
+    # Static analysis is not required below gold: a high finding is silver.
+    assert codeql_tier("low") == "gold"
+    assert codeql_tier("medium") == "gold"
+    assert codeql_tier("error") == "silver"
+
+    assert normalize_severity("error") == "error"
+    assert normalize_severity("warning") == "medium"
+    assert normalize_severity("note") == "low"
+    assert normalize_severity("", 9.1) == "error"
+    assert normalize_severity("note", 5.0) == "medium"
+    assert normalize_severity("error", 2.0) == "low"
+
+
+def test_config_loading():
+    # Missing file / None -> defaults
+    assert coverage_thresholds(load_config(None)) == CoverageThresholds()
+    with tempfile.TemporaryDirectory() as tmp:
+        missing = Path(tmp) / "nope.yml"
+        assert coverage_thresholds(load_config(missing)) == CoverageThresholds()
+
+        cfg = Path(tmp) / "module-checklist.yml"
+        cfg.write_text(
+            "coverage:\n  tiers:\n    platinum: 99\n    gold: 88\n"
+            "future_section:\n  ignored: true\n",
+            encoding="utf-8",
+        )
+        thresholds = coverage_thresholds(load_config(cfg))
+        assert thresholds.platinum == 99.0
+        assert thresholds.gold == 88.0
+        assert thresholds.silver == 80.0  # default retained
+
+        # Non-numeric value falls back to the default with a warning
+        cfg.write_text(
+            "coverage:\n  tiers:\n    platinum: high\n", encoding="utf-8"
+        )
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            thresholds = coverage_thresholds(load_config(cfg))
+        assert thresholds.platinum == 95.0
+        assert "not a number" in buf.getvalue()
+
+        # Unparseable file -> defaults with a warning
+        cfg.write_text("::: not yaml : [", encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            assert coverage_thresholds(load_config(cfg)) == CoverageThresholds()
+
+
 def test_catalog_groups_and_rollup():
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "src"
@@ -216,19 +381,19 @@ def test_catalog_groups_and_rollup():
         _place_coverage(_make_module(source, "Drv/I2c"), "summary_low.json")
         _make_module(source, "Drv/LinuxGpio", with_ut=False)
         # Global --all run
-        shutil.copy2(FIXTURES / "summary_high.json", source / "coverage" / "summary.json") if (source / "coverage").exists() else None
         (source / "coverage").mkdir(exist_ok=True)
         shutil.copy2(FIXTURES / "summary_high.json", source / "coverage" / "summary.json")
 
-        modules_jsonl = _modules_jsonl([
+        records = [
             {"path": "Svc/CmdDispatcher", "has_ut": True},
             {"path": "Svc/Health", "has_ut": True},
             {"path": "Drv/I2c", "has_ut": True},
             {"path": "Drv/LinuxGpio", "has_ut": False},
-        ])
+        ]
+        modules_jsonl = _modules_jsonl(records)
+        _mirror_all(source, dest, records)
 
         rc = catalog.main([
-            "--source", str(source),
             "--dest", str(dest),
             "--modules-jsonl", str(modules_jsonl),
             "--coverage-subdirectory", "coverage",
@@ -240,26 +405,570 @@ def test_catalog_groups_and_rollup():
         assert rc == 0
 
         cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
-        assert cat_doc["schema"] == 1
+        assert cat_doc["schema"] == 7
         assert cat_doc["ref"] == "devel"
         assert cat_doc["commit"] == "deadbeefcafe1234"
+        assert cat_doc["thresholds"] == {"platinum": 95.0, "gold": 90.0, "silver": 80.0}
         assert len(cat_doc["modules"]) == 4
         by_path = {m["path"]: m for m in cat_doc["modules"]}
         assert by_path["Drv/LinuxGpio"]["has_coverage"] is False
         assert by_path["Drv/LinuxGpio"]["has_ut"] is False
-        assert by_path["Svc/CmdDispatcher"]["line_pct"] == 98.0
+        assert by_path["Drv/LinuxGpio"]["tiers"]["ut"] == "bronze"  # no coverage is bronze
+        assert by_path["Drv/LinuxGpio"]["tiers"]["overall"] == "bronze"
+        # Missing SDD counts as bronze and drags the overall roll-up down
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["sdd"] == "bronze"
+        assert by_path["Svc/CmdDispatcher"]["sdd"] is None
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["overall"] == "bronze"
+        assert by_path["Svc/CmdDispatcher"]["ut"]["line_pct"] == 98.0
+        assert by_path["Svc/CmdDispatcher"]["ut"]["function_pct"] == 93.33
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["ut"] == "platinum"
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["codeql"] is None  # not published yet
+        assert by_path["Svc/CmdDispatcher"]["int"] is None  # int coverage deferred
         # Overall came from a high fixture
         assert cat_doc["overall"]["line_pct"] == 98.0
+        assert cat_doc["overall"]["tier"] == "platinum"
+        assert cat_doc["overall_codeql"] is None
 
         index_html = (dest / "index.html").read_text(encoding="utf-8")
-        # Spot-check structure
+        # Spot-check structure: checklist columns and tier badges
         assert "<details" in index_html and "Svc/" in index_html and "Drv/" in index_html
         assert "Svc/CmdDispatcher" in index_html
         assert "Drv/LinuxGpio" in index_html
-        assert "(no UT)" in index_html
-        # Color classes applied
-        assert "pct-green" in index_html
-        assert "pct-red" in index_html
+        assert ">UT Coverage</th>" in index_html
+        assert ">Int Coverage</th>" in index_html
+        assert ">Checklist</th>" in index_html
+        assert ">Static Analysis</th>" in index_html
+        # Every badge links to its description on the grades appendix page
+        assert '<span class="badge' not in index_html
+        assert 'href="grades.html#ut-platinum"' in index_html
+        assert 'href="grades.html#platinum"' in index_html
+        # No checklist published: the module cannot pass silver
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["checks"] == "silver"
+        assert 'href="grades.html#checklist-silver"' in index_html
+        grades = (dest / "grades.html").read_text(encoding="utf-8")
+        for category in ("build", "ut", "sdd", "static", "checklist", "int-tests", "int"):
+            for tier in ("bronze", "silver", "gold", "platinum"):
+                assert f'id="{category}-{tier}"' in grades, (category, tier)
+        for tier in ("platinum", "gold", "silver", "bronze", "ungraded"):
+            assert f'<tr id="{tier}">' in grades
+        assert "UT coverage \u2265 80%" in grades and "UT coverage \u2265 95%" in grades
+        assert "As bronze" not in grades and "Nothing required" not in grades
+        assert grades.count("(not graded yet)") == 2
+        assert "badge-platinum" in index_html
+        assert "badge-bronze" in index_html
+        assert "no UT" in index_html
+
+        # Module rows link to the per-module roll-up page
+        assert 'href="Svc/CmdDispatcher/index.html"' in index_html
+
+        # Per-module roll-up pages link the artifact subtrees with badges
+        mod_page = (dest / "Svc/CmdDispatcher/index.html").read_text(encoding="utf-8")
+        assert 'href="coverage/index.html"' in mod_page
+        assert "badge-platinum" in mod_page
+        assert ">Unit Test Coverage</td>" in mod_page
+        # h1 roll-up badge is bronze: the missing SDD drags it down
+        assert 'href="../../grades.html#bronze" title="What Bronze means">Bronze</a></h1>' in mod_page
+        assert 'href="../../grades.html#ut-platinum"' in mod_page
+        assert 'href="../../grades.html#sdd-bronze"' in mod_page
+        assert 'class="welcome"' in mod_page
+        assert ">Integration Test Coverage</td>" in mod_page
+        assert ">Software Description Document</td>" in mod_page
+        assert ">CodeQL</td>" in mod_page
+        assert "no data" in mod_page  # codeql not published yet
+        assert 'href="../../index.html"' in mod_page  # back-link to checklist
+
+
+def _sample_sarif(tmp: Path) -> Path:
+    sarif = {
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "CodeQL",
+                        "rules": [
+                            {
+                                "id": "cpp/high-risk",
+                                "properties": {"security-severity": "8.8"},
+                            },
+                            {
+                                "id": "cpp/style-note",
+                                "defaultConfiguration": {"level": "note"},
+                            },
+                        ],
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "cpp/high-risk",
+                        "level": "warning",
+                        "message": {"text": "Dangerous thing."},
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "Svc/CmdDispatcher/CmdDispatcher.cpp"},
+                                    "region": {"startLine": 42},
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "ruleId": "cpp/style-note",
+                        "level": "",
+                        "message": {"text": "Minor style thing."},
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "Drv/I2c/I2c.cpp"},
+                                    "region": {"startLine": 7},
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "ruleId": "cpp/style-note",
+                        "level": "note",
+                        "message": {"text": "Outside any module."},
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "cmake/helper.cpp"},
+                                    "region": {"startLine": 3},
+                                }
+                            }
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+    path = tmp / "cpp.sarif"
+    path.write_text(json.dumps(sarif), encoding="utf-8")
+    return path
+
+
+def test_dismissed_alerts_excluded_and_tabulated():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        sarif = _sample_sarif(tmp)
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ])
+        # Dismissed in the UI: same rule/path, line drifted by 2 (within tolerance)
+        dismissed = tmp / "dismissed.json"
+        dismissed.write_text(json.dumps([
+            {"rule": "cpp/high-risk", "path": "Svc/CmdDispatcher/CmdDispatcher.cpp",
+             "line": 44, "message": "Dangerous thing.",
+             "reason": "won't fix", "comment": "accepted risk per review"},
+        ]), encoding="utf-8")
+
+        rc = codeql_findings.main([
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--repo-url", "https://github.com/org/repo",
+            "--dismissed-alerts", str(dismissed),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+            "--generated-at", "2026-05-18T17:30:00Z",
+        ])
+        assert rc == 0
+
+        # The dismissed finding no longer counts against the module's tier
+        cmd = json.loads((dest / "Svc/CmdDispatcher/codeql/summary.json").read_text())
+        assert cmd["findings"] == 0
+        assert cmd["tier"] == "platinum"
+        assert cmd["dismissed"] == 1
+
+        # ...but appears in the dismissed table with reason and comment
+        page = (dest / "Svc/CmdDispatcher/codeql/index.html").read_text()
+        assert "Dismissed findings (1)" in page
+        assert "won&#x27;t fix" in page
+        assert "accepted risk per review" in page
+        assert "No active CodeQL findings" in page
+
+        # Unaffected module keeps its active finding and has no dismissed table
+        i2c = json.loads((dest / "Drv/I2c/codeql/summary.json").read_text())
+        assert i2c["findings"] == 1
+        assert i2c["dismissed"] == 0
+        assert "Dismissed findings" not in (dest / "Drv/I2c/codeql/index.html").read_text()
+
+        # Global rollup reflects the subtraction
+        top = json.loads((dest / "codeql/summary.json").read_text())
+        assert top["findings"] == 2  # 3 in SARIF minus 1 dismissed
+        assert top["dismissed"] == 1
+
+        d = codeql_findings.load_dismissed_alerts(dismissed, ["Svc/CmdDispatcher"])
+        # Out-of-tolerance line drift + different message does NOT match
+        f = codeql_findings.Finding(
+            path="Svc/CmdDispatcher/CmdDispatcher.cpp", line=60, rule="cpp/high-risk",
+            severity="error", message="A different alert.", module="Svc/CmdDispatcher")
+        assert codeql_findings.filter_dismissed([f], d) == [f]
+        # Identical message text matches even with large line drift
+        f2 = codeql_findings.Finding(
+            path="Svc/CmdDispatcher/CmdDispatcher.cpp", line=200, rule="cpp/high-risk",
+            severity="error", message="Dangerous thing.", module="Svc/CmdDispatcher")
+        assert codeql_findings.filter_dismissed([f2], d) == []
+
+
+def test_dismissal_matching_is_one_to_one():
+    """One UI dismissal must not swallow every same-rule finding in a file.
+
+    Regression: repos with many findings per rule per file reported
+    everything as dismissed ("clean") because a single dismissed alert
+    matched all of them.
+    """
+    path = "Svc/CmdDispatcher/CmdDispatcher.cpp"
+    def f(line, msg="Avoid magic numbers."):
+        return codeql_findings.Finding(
+            path=path, line=line, rule="cpp/fprime/magic-numbers",
+            severity="medium", message=msg, module="Svc/CmdDispatcher")
+    def d(line, msg="Avoid magic numbers."):
+        return codeql_findings.DismissedAlert(
+            path=path, line=line, rule="cpp/fprime/magic-numbers",
+            message=msg, reason="won't fix", comment="", module="Svc/CmdDispatcher")
+
+    # Three identical-message findings, one dismissal: two stay active,
+    # and the dismissal claims the closest (exact-line) finding.
+    findings = [f(10), f(50), f(90)]
+    active, detected = codeql_findings.partition_dismissed(findings, [d(50)])
+    assert active == [f(10), f(90)]
+    assert len(detected) == 1
+
+    # Two dismissals -> two claimed, one active.
+    active, detected = codeql_findings.partition_dismissed(findings, [d(50), d(11)])
+    assert active == [f(90)]
+    assert len(detected) == 2
+
+    # A dismissal with no line info claims only one finding, not all.
+    active, detected = codeql_findings.partition_dismissed(
+        [f(10, "msg A"), f(50, "msg B")], [d(0, "")])
+    assert len(active) == 1 and len(detected) == 1
+
+
+def test_stale_dismissed_alerts_not_shown():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        sarif = _sample_sarif(tmp)
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ])
+        # One dismissal still detected by the SARIF, one stale (no longer found)
+        dismissed = tmp / "dismissed.json"
+        dismissed.write_text(json.dumps([
+            {"rule": "cpp/high-risk", "path": "Svc/CmdDispatcher/CmdDispatcher.cpp",
+             "line": 44, "message": "Dangerous thing.",
+             "reason": "won't fix", "comment": "accepted risk per review"},
+            {"rule": "cpp/retired-rule", "path": "Svc/CmdDispatcher/CmdDispatcher.cpp",
+             "line": 10, "message": "Old finding no longer detected.",
+             "reason": "false positive", "comment": "stale dismissal"},
+        ]), encoding="utf-8")
+
+        rc = codeql_findings.main([
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--repo-url", "https://github.com/org/repo",
+            "--dismissed-alerts", str(dismissed),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+            "--generated-at", "2026-05-18T17:30:00Z",
+        ])
+        assert rc == 0
+
+        # Only the still-detected dismissal is counted and tabulated
+        cmd = json.loads((dest / "Svc/CmdDispatcher/codeql/summary.json").read_text())
+        assert cmd["dismissed"] == 1
+        page = (dest / "Svc/CmdDispatcher/codeql/index.html").read_text()
+        assert "Dismissed findings (1)" in page
+        assert "cpp/retired-rule" not in page
+        assert "stale dismissal" not in page
+
+        top = json.loads((dest / "codeql/summary.json").read_text())
+        assert top["dismissed"] == 1
+        global_page = (dest / "codeql/index.html").read_text()
+        assert "cpp/retired-rule" not in global_page
+
+        # partition_dismissed drops stale alerts, keeps detected ones
+        d = codeql_findings.load_dismissed_alerts(dismissed, ["Svc/CmdDispatcher"])
+        f = codeql_findings.Finding(
+            path="Svc/CmdDispatcher/CmdDispatcher.cpp", line=42, rule="cpp/high-risk",
+            severity="error", message="Dangerous thing.", module="Svc/CmdDispatcher")
+        active, detected = codeql_findings.partition_dismissed([f], d)
+        assert active == []
+        assert [x.rule for x in detected] == ["cpp/high-risk"]
+
+
+def test_fetch_dismissed_alerts_extract():
+    alerts = [
+        {
+            "rule": {"id": "cpp/high-risk"},
+            "most_recent_instance": {
+                "location": {"path": "Fw/Foo/Bar.cpp", "start_line": 12}
+            },
+            "dismissed_reason": "false positive",
+            "dismissed_comment": "autocoded region",
+        },
+        {"rule": {}, "most_recent_instance": {}},  # malformed -> skipped
+    ]
+    alerts[0]["most_recent_instance"]["message"] = {"text": "Bad thing here."}
+    out = fetch_dismissed_alerts.extract(alerts)
+    assert out == [{
+        "rule": "cpp/high-risk", "path": "Fw/Foo/Bar.cpp", "line": 12,
+        "message": "Bad thing here.",
+        "reason": "false positive", "comment": "autocoded region",
+    }]
+
+
+def test_codeql_findings_per_module_pages_and_summaries():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        sarif = _sample_sarif(tmp)
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+            {"path": "Fw/Clean", "has_ut": True},
+        ])
+
+        rc = codeql_findings.main([
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--repo-url", "https://github.com/org/repo",
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+            "--generated-at", "2026-05-18T17:30:00Z",
+        ])
+        assert rc == 0
+
+        # Module with a high-severity finding -> error/silver
+        cmd = json.loads((dest / "Svc/CmdDispatcher/codeql/summary.json").read_text())
+        assert cmd["findings"] == 1
+        assert cmd["worst"] == "error"  # security-severity 8.8 overrides SARIF warning
+        assert cmd["tier"] == "silver"
+        page = (dest / "Svc/CmdDispatcher/codeql/index.html").read_text()
+        assert "cpp/high-risk" in page
+        assert "Dangerous thing." in page
+        assert "blob/deadbeefcafe1234/Svc/CmdDispatcher/CmdDispatcher.cpp#L42" in page
+
+        # Module with a note-level finding -> low/gold
+        i2c = json.loads((dest / "Drv/I2c/codeql/summary.json").read_text())
+        assert i2c["findings"] == 1
+        assert i2c["worst"] == "low"
+        assert i2c["tier"] == "gold"
+
+        # Clean module -> platinum with clean page
+        clean = json.loads((dest / "Fw/Clean/codeql/summary.json").read_text())
+        assert clean["findings"] == 0
+        assert clean["worst"] is None
+        assert clean["tier"] == "platinum"
+        assert "Clean" in (dest / "Fw/Clean/codeql/index.html").read_text()
+
+        # Global page includes everything, incl. the unmapped finding
+        glob = json.loads((dest / "codeql/summary.json").read_text())
+        assert glob["findings"] == 3
+        global_page = (dest / "codeql/index.html").read_text()
+        assert "(other)" in global_page
+        assert "cmake/helper.cpp" in global_page
+
+
+def test_codeql_findings_idempotent_rerun_clears_stale():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        sarif = _sample_sarif(tmp)
+        modules_jsonl = _modules_jsonl([{"path": "Svc/CmdDispatcher", "has_ut": True}])
+        argv = [
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+        ]
+        assert codeql_findings.main(argv) == 0
+        stale = dest / "Svc/CmdDispatcher/codeql/stale.html"
+        stale.write_text("stale", encoding="utf-8")
+        assert codeql_findings.main(argv) == 0
+        assert not stale.exists()
+
+
+def test_catalog_merges_codeql_and_coverage():
+    """Simulate the two-writer flow: coverage publishes, then codeql publishes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        source = tmp / "src"
+        dest = tmp / "dest"
+        source.mkdir()
+        dest.mkdir()
+
+        _place_coverage(_make_module(source, "Svc/CmdDispatcher"), "summary_high.json")
+        _place_coverage(_make_module(source, "Drv/I2c"), "summary_low.json")
+        (source / "coverage").mkdir(exist_ok=True)
+        shutil.copy2(FIXTURES / "summary_high.json", source / "coverage" / "summary.json")
+
+        records = [
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ]
+        modules_jsonl = _modules_jsonl(records)
+        _mirror_all(source, dest, records)
+
+        catalog_argv = [
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--ref-type", "branch",
+            "--commit", "deadbeefcafe1234",
+            "--generated-at", "2026-05-18T17:30:00Z",
+        ]
+        assert catalog.main(catalog_argv) == 0
+
+        # Second writer: codeql publishes into the same tree, regenerates catalog
+        sarif = _sample_sarif(tmp)
+        assert codeql_findings.main([
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+        ]) == 0
+        assert catalog.main(catalog_argv) == 0
+
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        by_path = {m["path"]: m for m in cat_doc["modules"]}
+        # Coverage data survived the codeql pass
+        assert by_path["Svc/CmdDispatcher"]["ut"]["line_pct"] == 98.0
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["ut"] == "platinum"
+        # CodeQL data present
+        assert by_path["Svc/CmdDispatcher"]["codeql"]["findings"] == 1
+        assert by_path["Svc/CmdDispatcher"]["tiers"]["codeql"] == "silver"
+        assert by_path["Drv/I2c"]["tiers"]["codeql"] == "gold"
+        assert cat_doc["overall_codeql"]["findings"] == 3
+
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert 'href="grades.html#static-silver"' in index_html
+        assert 'href="grades.html#static-gold"' in index_html
+        assert "1 finding" in index_html
+        assert "codeql/index.html" in index_html
+
+
+def test_catalog_multiple_codeql_checks():
+    """Two codeql publishers (e.g. security + jpl-standard) coexist and roll up."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        sarif = _sample_sarif(tmp)
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ])
+
+        common = [
+            "--sarif", str(sarif),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+        ]
+        assert codeql_findings.main(
+            common + ["--codeql-subdirectory", "codeql", "--check-label", "CodeQL Security"]
+        ) == 0
+        assert codeql_findings.main(
+            common + ["--codeql-subdirectory", "codeql-jpl", "--check-label", "CodeQL JPL Standard"]
+        ) == 0
+
+        assert catalog.main([
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--ref-type", "branch",
+            "--commit", "deadbeefcafe1234",
+            "--generated-at", "2026-05-18T17:30:00Z",
+        ]) == 0
+
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        by_path = {m["path"]: m for m in cat_doc["modules"]}
+        cmd = by_path["Svc/CmdDispatcher"]
+        # Aggregate sums both checks (same SARIF published twice -> 2 findings)
+        assert cmd["codeql"]["findings"] == 2
+        assert set(cmd["codeql_checks"]) == {"codeql", "codeql-jpl"}
+        assert cmd["codeql_checks"]["codeql"]["findings"] == 1
+        assert cmd["codeql_checks"]["codeql"]["label"] == "CodeQL Security"
+        assert cmd["codeql_checks"]["codeql-jpl"]["label"] == "CodeQL JPL Standard"
+        assert cat_doc["overall_codeql"]["findings"] == 6
+        assert cat_doc["overall_codeql_checks"]["codeql"]["findings"] == 3
+
+        # Landing page lists each check in the header strip
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert "CodeQL Security:" in index_html
+        assert "CodeQL JPL Standard:" in index_html
+
+        # Per-module roll-up page has one row per check
+        mod_page = (dest / "Svc/CmdDispatcher/index.html").read_text(encoding="utf-8")
+        assert ">CodeQL Security</td>" in mod_page
+        assert ">CodeQL JPL Standard</td>" in mod_page
+        assert 'href="codeql/index.html"' in mod_page
+        assert 'href="codeql-jpl/index.html"' in mod_page
+
+        # Main index module row links to the roll-up page for the codeql cell
+        assert 'href="Svc/CmdDispatcher/index.html">2 findings</a>' in index_html
+
+
+def test_catalog_grades_static_analysis_from_the_graded_check_only():
+    """A check marked graded (the checklist's own static analysis) decides the grade; CodeQL is a report."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = tmp / "dest"
+        dest.mkdir()
+        modules_jsonl = _modules_jsonl([
+            {"path": "Svc/CmdDispatcher", "has_ut": True},
+            {"path": "Drv/I2c", "has_ut": True},
+        ])
+        assert codeql_findings.main([
+            "--sarif", str(_sample_sarif(tmp)), "--dest", str(dest), "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel", "--commit", "deadbeefcafe1234",
+            "--codeql-subdirectory", "codeql", "--check-label", "CodeQL Security",
+        ]) == 0
+        graded = {
+            "findings": 2, "by_severity": {"error": 1, "medium": 0, "low": 1}, "worst": "error",
+            "tier": "silver", "dismissed": 0, "label": "Checklist", "graded": True,
+        }
+        for where in (dest / "static-analysis", dest / "Svc/CmdDispatcher/static-analysis"):
+            where.mkdir(parents=True)
+            (where / "summary.json").write_text(json.dumps(graded), encoding="utf-8")
+            (where / "index.html").write_text("<html></html>", encoding="utf-8")
+        assert catalog.main([
+            "--dest", str(dest), "--modules-jsonl", str(modules_jsonl), "--ref", "devel", "--ref-type", "branch",
+            "--commit", "deadbeefcafe1234", "--generated-at", "2026-05-18T17:30:00Z",
+        ]) == 0
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        by_path = {m["path"]: m for m in cat_doc["modules"]}
+        cmd = by_path["Svc/CmdDispatcher"]
+        assert cmd["codeql"]["findings"] == 2 and cmd["tiers"]["codeql"] == "silver"
+        assert cmd["codeql"]["report"] == "Svc/CmdDispatcher/static-analysis/index.html"
+        assert cmd["codeql_checks"]["codeql"]["graded"] is False
+        assert cmd["codeql_checks"]["static-analysis"]["graded"] is True
+        # A module the graded check did not cover has no static-analysis grade: CodeQL does not stand in
+        assert by_path["Drv/I2c"]["codeql"] is None and by_path["Drv/I2c"]["tiers"]["codeql"] is None
+        assert by_path["Drv/I2c"]["codeql_checks"]["codeql"]["findings"] == 1
+        assert cat_doc["overall_codeql"]["findings"] == 2
+        assert cat_doc["overall_codeql"]["report"] == "static-analysis/index.html"
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert 'href="Svc/CmdDispatcher/static-analysis/index.html">2 findings</a>' in index_html
+        assert 'href="codeql/index.html">3 findings</a> <a class="no-cov" href="grades.html#static">not graded</a>' in index_html
+        mod_page = (dest / "Svc/CmdDispatcher/index.html").read_text(encoding="utf-8")
+        assert 'href="codeql/index.html">1 finding</a> <a class="no-cov"' in mod_page
+        assert 'href="static-analysis/index.html">2 findings</a>' in mod_page
 
 
 def test_compare_flags_regression_and_new_module():
@@ -307,7 +1016,8 @@ def test_compare_flags_regression_and_new_module():
         assert rc == 0  # threshold ok but fail-on-regression not set
         body = out.read_text(encoding="utf-8")
         assert "Svc/CmdDispatcher" in body
-        assert "-12.00" in body  # 86 - 98 = -12
+        assert "-12.00" in body  # line delta: 86 - 98 = -12
+        assert "-8.33" in body  # function delta: mid(85.0) - high(93.33)
         assert "Svc/Foo" in body
         assert "#### New modules" in body
         assert "#### Modules without UTs" in body
@@ -362,12 +1072,106 @@ def test_compare_baseline_missing_reports_no_baseline():
 
 
 # ---------------------------------------------------------------------------
+def test_mirror_int_artifact_lands_in_int_coverage():
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "src"
+        dest = Path(tmp) / "dest"
+        source.mkdir()
+        dest.mkdir()
+
+        _place_coverage(_make_module(source, "Svc/Health"), "summary_mid.json")
+        _make_module(source, "Drv/LinuxGpio", with_ut=False)
+        (source / "coverage").mkdir(exist_ok=True)
+        shutil.copy2(FIXTURES / "summary_high.json", source / "coverage" / "summary.json")
+
+        # Pre-existing UT artifacts on the baseline branch must survive.
+        ut_dir = dest / "Svc/Health" / "coverage"
+        ut_dir.mkdir(parents=True)
+        (ut_dir / "summary.json").write_text(
+            (FIXTURES / "summary_high.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+
+        records = [
+            {"path": "Svc/Health", "has_ut": True},
+            {"path": "Drv/LinuxGpio", "has_ut": False},
+        ]
+        modules_jsonl = _modules_jsonl(records)
+
+        rc = mirror.main([
+            "--source", str(source),
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--artifact", "int",
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+        ])
+        assert rc == 0
+
+        # Int artifacts land under int-coverage/ at module and root level.
+        assert (dest / "Svc/Health" / "int-coverage" / "summary.json").is_file()
+        assert (dest / "Svc/Health" / "int-coverage" / "index.html").is_file()
+        assert (dest / "int-coverage" / "summary.json").is_file()
+        # Unexercised module gets an int-specific placeholder.
+        gpio = (dest / "Drv/LinuxGpio" / "int-coverage" / "index.html").read_text(encoding="utf-8")
+        assert "integration-test" in gpio
+        # UT artifacts were left untouched.
+        assert (dest / "Svc/Health" / "coverage" / "summary.json").is_file()
+
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        assert cat_doc["overall_int"]["line_pct"] == 98.0
+        assert cat_doc["overall_int"]["report"] == "int-coverage/coverage-all.html"
+        by_path = {m["path"]: m for m in cat_doc["modules"]}
+        assert by_path["Svc/Health"]["int"]["report"] == "Svc/Health/int-coverage/index.html"
+        # Integration coverage is published but not graded
+        assert by_path["Svc/Health"]["tiers"]["int"] is None
+        assert by_path["Svc/Health"]["int"]["graded"] is False
+        assert "tier" not in by_path["Svc/Health"]["int"]
+        assert "tier" not in cat_doc["overall_int"]
+
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert '<strong>Int coverage:</strong> <span class="no-cov">no data</span>' not in index_html
+        assert 'href="int-coverage/coverage-all.html"' in index_html
+        assert 'href="grades.html#int">not graded</a>' in index_html
+
+        # Module page links its filtered report and the full-system record.
+        mod_page = (dest / "Svc/Health" / "index.html").read_text(encoding="utf-8")
+        assert 'href="int-coverage/index.html"' in mod_page
+        assert "full-system report" in mod_page
+        assert 'href="../../grades.html#int">not graded</a>' in mod_page
+        assert "../../int-coverage/coverage-all.html#:~:text=Svc/Health" in mod_page
+
+
+def test_catalog_without_int_data_keeps_no_data_cell():
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "dest"
+        dest.mkdir()
+        records = [{"path": "Svc/Health", "has_ut": True}]
+        modules_jsonl = _modules_jsonl(records)
+
+        rc = catalog.main([
+            "--dest", str(dest),
+            "--modules-jsonl", str(modules_jsonl),
+            "--ref", "devel",
+            "--commit", "deadbeefcafe1234",
+        ])
+        assert rc == 0
+
+        cat_doc = json.loads((dest / "catalog.json").read_text(encoding="utf-8"))
+        assert cat_doc["overall_int"] is None
+        index_html = (dest / "index.html").read_text(encoding="utf-8")
+        assert '<strong>Int coverage:</strong> <span class="no-cov">no data</span>' in index_html
+        mod_page = (dest / "Svc/Health" / "index.html").read_text(encoding="utf-8")
+        assert "full-system report" not in mod_page
+
+
 # Runner
 # ---------------------------------------------------------------------------
 
 
 TESTS = [
     test_discover_finds_modules_and_ut_flag,
+    test_discover_finds_library_modules,
+    test_discover_excludes_autocoder_only_modules_by_default,
     test_discover_ignores_commented_out_calls,
     test_summary_load_handles_missing_file_and_zero_total,
     test_summary_load_parses_gcovr_json,
@@ -376,9 +1180,22 @@ TESTS = [
     test_catalog_relative_path_math,
     test_mirror_flatten_drops_coverage_subdir,
     test_mirror_module_is_idempotent,
+    test_tier_computation,
+    test_config_loading,
     test_catalog_groups_and_rollup,
+    test_codeql_findings_per_module_pages_and_summaries,
+    test_dismissed_alerts_excluded_and_tabulated,
+    test_dismissal_matching_is_one_to_one,
+    test_stale_dismissed_alerts_not_shown,
+    test_fetch_dismissed_alerts_extract,
+    test_codeql_findings_idempotent_rerun_clears_stale,
+    test_catalog_merges_codeql_and_coverage,
+    test_catalog_multiple_codeql_checks,
+    test_catalog_grades_static_analysis_from_the_graded_check_only,
     test_compare_flags_regression_and_new_module,
     test_compare_baseline_missing_reports_no_baseline,
+    test_mirror_int_artifact_lands_in_int_coverage,
+    test_catalog_without_int_data_keeps_no_data_cell,
 ]
 
 
@@ -405,3 +1222,24 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def test_prune_unlisted_modules_keeps_listed_and_nested():
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp)
+        for module in ("Svc/Keep", "Old/Gone", "Old/Parent", "Old/Parent/Child"):
+            for name in ("checks", "coverage"):
+                (dest / module / name).mkdir(parents=True)
+                (dest / module / name / "summary.json").write_text("{}", encoding="utf-8")
+            (dest / module / "index.html").write_text("", encoding="utf-8")
+        (dest / "coverage").mkdir()
+        (dest / "coverage" / "summary.json").write_text("{}", encoding="utf-8")
+        (dest / "Old" / "Parent" / "notes.txt").write_text("", encoding="utf-8")
+        pruned = catalog.prune_unlisted_modules(dest, {"Svc/Keep", "Old/Parent/Child"}, ["checks", "coverage"])
+        assert pruned == ["Old/Gone", "Old/Parent"]
+        assert not (dest / "Old" / "Gone").exists()
+        assert not (dest / "Old" / "Parent" / "checks").exists()
+        assert (dest / "Old" / "Parent" / "notes.txt").is_file()  # not published by these actions
+        assert (dest / "Old" / "Parent" / "Child" / "checks" / "summary.json").is_file()
+        assert (dest / "Svc" / "Keep" / "index.html").is_file()
+        assert (dest / "coverage" / "summary.json").is_file()  # the project's own report
