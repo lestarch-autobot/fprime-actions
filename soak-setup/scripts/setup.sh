@@ -11,7 +11,11 @@ TEMPLATES="${ACTION_PATH}/templates"
 SERVICE_NAME="fprime-soak-gds-${DEPLOYMENT_NAME}"
 ZMQ_TRANSPORT="--zmq-transport ipc:///tmp/fprime-server-${DEPLOYMENT_NAME}-in ipc:///tmp/fprime-server-${DEPLOYMENT_NAME}-out"
 
-# Delete previous soak install directory
+# shellcheck source=services.sh
+. "${ACTION_PATH}/scripts/services.sh"
+
+# Stop the ground service of the soak before, then delete its install directory
+stop_service "" "${SERVICE_NAME}"
 rm -rf "${INSTALL_DIR}"
 
 mkdir -p "${INSTALL_DIR}"/{bin,dict,gds-logs,ComLoggerFiles,test}
@@ -22,9 +26,18 @@ case "${PLATFORM}" in
     echo "[INFO] Staging Linux artifacts"
     cp artifacts/build-artifacts/*/*/dict/*TopologyDictionary.json "${INSTALL_DIR}/dict/"
     cp artifacts/fprime-gds.yml "${INSTALL_DIR}/fprime-gds.yml" 2>/dev/null || true
-    cp -r artifacts/int/. "${INSTALL_DIR}/test/"
-    cp artifacts/build-artifacts/*/*/bin/* "${INSTALL_DIR}/bin/fsw"
+    if [ -d artifacts/int ]; then cp -r artifacts/int/. "${INSTALL_DIR}/test/"; fi
+    # Exactly one executable: a build may install data files (a parameter database) beside it
+    mapfile -t BINARIES < <(find artifacts/build-artifacts/*/*/bin -maxdepth 1 -type f \( -perm -u+x -o -name '*.elf' \) 2>/dev/null)
+    if [ "${#BINARIES[@]}" -eq 0 ]; then mapfile -t BINARIES < <(find artifacts/build-artifacts/*/*/bin -maxdepth 1 -type f); fi
+    if [ "${#BINARIES[@]}" -ne 1 ]; then
+      echo "::error::Expected one flight binary in artifacts/build-artifacts/*/*/bin, found ${#BINARIES[@]}"
+      exit 1
+    fi
+    cp "${BINARIES[0]}" "${INSTALL_DIR}/bin/fsw"
     chmod +x "${INSTALL_DIR}/bin/fsw"
+    # Files of the deployment's own ground: tests, configuration, scripts of its ground-command
+    if [ -d artifacts/ground ]; then cp -r artifacts/ground/. "${INSTALL_DIR}/"; fi
     ;;
   pico2)
     # fprime-ci archives ./build-artifacts (plus dictionary/executable/test-scripts
@@ -60,23 +73,16 @@ fi
 
 echo "[INFO] Soak Setup Complete: ${INSTALL_DIR}"
 
-sudo systemctl disable --now "${SERVICE_NAME}" 2>/dev/null || true
-sed -e "s#__INSTALL_DIR__#${INSTALL_DIR}#g" \
-    -e "s#__SERVICE_USER__#$(whoami)#g" \
-    -e "s#__GDS_ARGS__#${GDS_ARGS}#g" \
-    -e "s#__DICT_PATH__#${DICT_PATH}#g" \
-    "${TEMPLATES}/gds.service.template" \
-  | sudo tee "/etc/systemd/system/${SERVICE_NAME}.service" >/dev/null
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now "${SERVICE_NAME}"
-
-if sudo systemctl is-active --quiet "${SERVICE_NAME}"; then
-  echo "[INFO] ${SERVICE_NAME} is active"
-  exit 0
+# The ground service: fprime-gds, or the command the deployment gives (ground-command), which runs
+# in the install directory with the soak virtualenv first on PATH.
+if [ -n "${GROUND_COMMAND:-}" ]; then
+  EXEC_START="/usr/bin/env PATH=${INSTALL_DIR}/venv/bin:/usr/local/bin:/usr/bin:/bin ${GROUND_COMMAND}"
+else
+  EXEC_START="${INSTALL_DIR}/venv/bin/fprime-gds --no-app --logs ${INSTALL_DIR}/gds-logs --dictionary ${DICT_PATH} ${GDS_ARGS}"
 fi
 
-echo "::error::${SERVICE_NAME} failed to start"
-sudo systemctl status "${SERVICE_NAME}" --no-pager -l || true
-sudo journalctl -u "${SERVICE_NAME}" --no-pager -n 40 || true
-exit 1
+render_unit "${TEMPLATES}/gds.service.template" "$(whoami)" \
+  | sed -e "s#__INSTALL_DIR__#${INSTALL_DIR}#g" -e "s#__EXEC_START__#$(escape_sed "${EXEC_START}")#g" \
+  | install_unit "" "${SERVICE_NAME}"
+
+start_service "" "${SERVICE_NAME}"

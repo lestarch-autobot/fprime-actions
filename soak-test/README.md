@@ -23,11 +23,29 @@ What it does, in order:
 Any FATAL/WARNING event, threshold breach, leak trend, or pytest failure fails
 the step.
 
+## A deployment that judges its own soak
+
+With `judge-command` set, the two steps above are replaced by that one command.
+It runs in the install directory with the soak venv first on `PATH`; its output
+is appended to the step summary and its exit code is the verdict of the step.
+Use it with the `ground-command` of [`soak-setup`](../soak-setup/), for a
+deployment whose ground service conducts the tests and keeps the record. What
+is judged is then the command's matter, e.g. only the passes since the last
+run, known issues listed but not failed, growth trends.
+
+```yaml
+- uses: nasa/fprime-actions/soak-test@devel
+  with:
+    deployment-name: my-deployment
+    judge-command: fprime-link-emulator-report run --window --stale-hours 16
+```
+
 ## Inputs
 
 | Input             | Default      | Description                                                              |
 |-------------------|--------------|--------------------------------------------------------------------------|
 | `deployment-name` | *(required)* | Must match the `deployment-name` given to `soak-setup` for correct namespacing. |
+| `judge-command`   | `""`         | Command that judges the soak in place of the monitor and the integration tests; see above. |
 
 ## Usage
 

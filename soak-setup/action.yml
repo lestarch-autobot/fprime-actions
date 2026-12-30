@@ -24,6 +24,14 @@ inputs:
     description: "Extra flags appended to fprime-gds. Communication selection is driven by the deployment's fprime-gds.yml; only the namespaced --zmq-transport flag is added automatically."
     required: false
     default: ""
+  ground-command:
+    description: "Command of the persistent ground service, in place of fprime-gds. Runs in the install directory, where artifacts/ground/ is staged, with the soak virtualenv first on PATH. For a deployment that brings its own ground (a conductor, YAMCS)."
+    required: false
+    default: ""
+  service-scope:
+    description: "'system' (units in /etc/systemd/system, needs the sudo rules of the README) | 'user' (systemctl --user, no sudo, needs lingering)."
+    required: false
+    default: "system"
 
 runs:
   using: "composite"
@@ -37,6 +45,8 @@ runs:
         FSW_IP: ${{ inputs.fsw-ip }}
         FSW_DEVICE: ${{ inputs.fsw-device }}
         GDS_ARGS: ${{ inputs.gds-args }}
+        GROUND_COMMAND: ${{ inputs.ground-command }}
+        SERVICE_SCOPE: ${{ inputs.service-scope }}
       run: ${{ github.action_path }}/scripts/setup.sh
 
     - name: "Soak deploy (${{ inputs.platform }})"
@@ -48,4 +58,5 @@ runs:
         FSW_IP: ${{ inputs.fsw-ip }}
         FSW_ARGS: ${{ inputs.fsw-args }}
         FSW_DEVICE: ${{ inputs.fsw-device }}
+        SERVICE_SCOPE: ${{ inputs.service-scope }}
       run: ${{ github.action_path }}/scripts/deploy.sh
