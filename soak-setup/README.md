@@ -128,6 +128,21 @@ fprime-gds.yml                       # optional; the deployment's own GDS config
     platform: linux
 ```
 
+> **Things to know for an unattended soak**
+>
+> - Give `soak-setup`, `soak-test` and `soak-summary` one `concurrency:` group without
+>   `cancel-in-progress`: a test that runs during a setup finds no install directory.
+> - Setup deletes the install directory, and with it a record kept inside it. A setup that
+>   fails after that point leaves no ground running; run it again.
+> - Changing `service-scope` of a soak that is set up leaves the units of the other scope
+>   running: stop and disable them by hand first.
+> - `ground-command` is the `ExecStart` of a unit, not a shell line: one line, no pipes; put
+>   more in a script and name it (`sh soak/ground.sh`, since artifacts lose executable bits).
+> - A service must be active with no restart 12 s after its start, or setup fails.
+> - In `user` scope setup refuses a host whose service user has no lingering.
+
+> In `system` scope (the default):
+>
 > Requires a self-hosted runner with `systemd` and passwordless `sudo` limited
 > to `systemctl`, `journalctl`, `setcap`, and `tee` pinned to
 > `/etc/systemd/system/fprime-soak-*.service`. Meant to run once (setup); the

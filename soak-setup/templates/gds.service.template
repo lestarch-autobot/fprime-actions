@@ -8,6 +8,10 @@ User=__SERVICE_USER__
 WorkingDirectory=__INSTALL_DIR__
 ExecStart=__EXEC_START__
 Restart=on-failure
+# A stop goes to the main process only, which ends what it started: a conductor then records the test it
+# was running as stopped, not as failed
+KillMode=mixed
+TimeoutStopSec=60
 RestartSec=5
 StandardOutput=journal
 StandardError=journal

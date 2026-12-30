@@ -15,6 +15,11 @@ ZMQ_TRANSPORT="--zmq-transport ipc:///tmp/fprime-server-${DEPLOYMENT_NAME}-in ip
 . "${ACTION_PATH}/scripts/services.sh"
 
 # Stop the ground service of the soak before, then delete its install directory
+need_linger ""
+if [ -z "${GROUND_COMMAND:-}" ] && [ ! -d artifacts/int ]; then
+  echo "::error::No artifacts/int: the default soak test has no tests to run"
+  exit 1
+fi
 stop_service "" "${SERVICE_NAME}"
 rm -rf "${INSTALL_DIR}"
 

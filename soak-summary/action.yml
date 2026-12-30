@@ -23,7 +23,7 @@ runs:
         INSTALL_DIR="${HOME}/fprime-soak-${DEPLOYMENT_NAME}"
         if [ -n "${SUMMARY_COMMAND}" ]; then
           cd "${INSTALL_DIR}" || { echo "::error::No soak is set up at ${INSTALL_DIR}"; exit 1; }
-          PATH="${INSTALL_DIR}/venv/bin:${PATH}" bash -c "${SUMMARY_COMMAND}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          PATH="${INSTALL_DIR}/venv/bin:${PATH}" bash -o pipefail -c "${SUMMARY_COMMAND}" | tee -a "${GITHUB_STEP_SUMMARY}"
           exit "${PIPESTATUS[0]}"
         fi
         SOAK_LOG="${INSTALL_DIR}/soak.log"

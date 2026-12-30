@@ -43,13 +43,33 @@ install_unit() {
   fi
 }
 
-# stop_service <prefix> <service>: stop and disable it; no error when it does not exist
-stop_service() { on "$1" "${SCTL} disable --now $2 2>/dev/null || true"; }
+# need_linger <prefix>: in user scope the services of a user without lingering end with its last login
+need_linger() {
+  [ "${SERVICE_SCOPE}" = user ] || return 0
+  # shellcheck disable=SC2016  # expanded on the host of the command
+  if [ "$(on "$1" 'loginctl show-user "$(id -un)" -p Linger --value' 2>/dev/null)" != yes ]; then
+    echo "::error::service-scope user needs lingering for the service user on ${1:-this host}: sudo loginctl enable-linger <user>"
+    return 1
+  fi
+}
+
+# stop_service <prefix> <service>: stop and disable it; no error when it does not exist, non-zero when it
+# still runs afterwards: its files are then not to be deleted
+stop_service() {
+  on "$1" "${SCTL} disable --now $2 2>/dev/null || true"
+  if on "$1" "${SCTL} is-active --quiet $2"; then
+    echo "::error::$2 could not be stopped"
+    return 1
+  fi
+}
 
 # start_service <prefix> <service>: enable, start, and report; non-zero when it is not active
 start_service() {
   on "$1" "${SCTL} daemon-reload && ${SCTL} enable --now $2"
-  if on "$1" "${SCTL} is-active --quiet $2"; then
+  # A service that ends shortly after its start is started again by systemd and would read as active
+  sleep "${SERVICE_SETTLE_S:-12}"
+  if on "$1" "${SCTL} is-active --quiet $2" \
+    && [ "$(on "$1" "${SCTL} show $2 -p NRestarts --value")" = 0 ]; then
     echo "[INFO] $2 is active"
     return 0
   fi

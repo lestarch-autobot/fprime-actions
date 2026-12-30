@@ -39,17 +39,20 @@ if [[ "${PLATFORM}" == "linux-remote" ]]; then
   # FSW launch args are deployment-specific: a TCP FSW wants "-a <addr> -p <port>",
   # a radio-only FSW takes none. Caller supplies them via fsw-args (default empty).
   FSW_ARGS="${FSW_ARGS:-}"
+  need_linger "${REMOTE}"
   stop_service "${REMOTE}" "${SERVICE_NAME}"
   on "${REMOTE}" "rm -rf ${INSTALL_DIR:?} && mkdir -p ${INSTALL_DIR:?}/bin"
   scp "${LOCAL_INSTALL_DIR}/bin/fsw" "${FSW_HOST}:${INSTALL_DIR}/bin/fsw" >/dev/null
   on "${REMOTE}" "chmod +x ${INSTALL_DIR}/bin/fsw"
   # Files the flight software reads from its working directory (parameters, tables, sequences)
-  if [ -d artifacts/flight ]; then scp -r artifacts/flight/. "${FSW_HOST}:${INSTALL_DIR}/" >/dev/null; fi
+  # tar, not scp -r: the older scp protocol refuses a source of "."
+  if [ -d artifacts/flight ]; then tar -C artifacts/flight -cf - . | on "${REMOTE}" "tar -C ${INSTALL_DIR} -xf -"; fi
 else
   REMOTE=""
   INSTALL_DIR="${LOCAL_INSTALL_DIR}"
   SERVICE_USER="$(whoami)"
   FSW_ARGS="${FSW_ARGS:--a 127.0.0.1 -p 50000}"
+  need_linger ""
   stop_service "" "${SERVICE_NAME}"
   if [ -d artifacts/flight ]; then cp -r artifacts/flight/. "${INSTALL_DIR}/"; fi
 fi
